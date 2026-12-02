@@ -1,0 +1,72 @@
+name: build-packages
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build RPM + DEB inside Fedora
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE":/work \
+            -w /work \
+            fedora:latest \
+            bash -euxo pipefail -c '
+              dnf -y install --setopt=install_weak_deps=False \
+                tar xz gzip which curl findutils ca-certificates \
+                rpm-build rpm-sign binutils \
+                gcc-c++ make python3 \
+                ruby ruby-devel xz-devel redhat-rpm-config
+
+              gem install --no-document fpm json
+
+              ruby -e "require \"json\"; require \"yaml\""
+              fpm --version
+
+              NODE_DIST=https://nodejs.org/dist/latest-v26.x
+              PKG=$(curl -fsSL $NODE_DIST/ | sed -n "s/.*\(node-v26[0-9.]*-linux-x64\.tar\.xz\).*/\1/p" | head -1)
+              curl -fsSL $NODE_DIST/$PKG | tar -xJ -C /usr/local --strip-components=1
+              node --version
+              npm install -g node-gyp
+
+              bash -n build/build.sh
+              test "$(grep -c "fpm -s dir -t" build/build.sh)" -eq 2
+              command -v fpm
+
+              cd build && bash build.sh
+            '
+
+      - name: Fix file ownership
+        run: sudo chown -R "$(id -u):$(id -g)" Release
+
+      - name: Show output
+        run: |
+          ls -lh Release/
+          dpkg-deb -I Release/*.deb | head -30
+
+      - name: Upload artifacts - rpm
+        uses: actions/upload-artifact@v4
+        with:
+          name: ztncui-package-rpm
+          path: |
+            Release/*.rpm
+          if-no-files-found: error
+
+      - name: Upload artifacts - deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: ztncui-package-deb
+          path: |
+            Release/*.deb
+          if-no-files-found: error

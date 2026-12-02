@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 
 set -e
 
@@ -26,12 +26,7 @@ BINDINGGYP='node_modules/argon2/binding.gyp'
 
 NODE_VER='v16'
 
-if [ ! -f /usr/lib/gcc/x86_64-redhat-linux/8/libstdc++fs.a ]; then
-  echo "You must install libstdc++-static"
-  exit 1
-fi
-
-DEPS="rpmbuild rpmsign npm node"
+DEPS="rpmbuild npm node"
 
 for DEP in ${DEPS}; do
   if ! which ${DEP}; then
@@ -128,9 +123,3 @@ fpm -s dir -t deb \
   --deb-user ztncui \
   --deb-group ztncui \
   .
-
-rpm --addsign ../Release/ztncui*rpm
-rpm --checksig ../Release/ztncui*rpm
-
-createrepo $PKG_DIR
-gpg -u 'Key Networks' --detach-sign --armor $PKG_DIR/repodata/repomd.xml
