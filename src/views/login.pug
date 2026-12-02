@@ -6,40 +6,29 @@
 extends login_layout
 
 block login_content
+  .md-stack
+    div
+      h1= title
+      p.md-muted= t('auth.signInSubtitle')
 
-  if error
-     b #{error}
-  else
-    .row
-      .col-sm-12
-        h1= title
+    if error
+      .md-alert.md-alert--error
+        +icon('warning')
+        span= error
+    else if message
+      .md-alert.md-alert--info
+        +icon('info')
+        span= message
 
-        if message
-          .alert.alert-info
-            strong= message
-
-    form.form-horizontal(method='POST' action='')
-      .form-group.row
-        .col-sm-2
-          label.control-label(for='username') Username:
-        .col-sm-10
-          .input-group
-            span.input-group-addon
-              i.glyphicon.glyphicon-user
-            input#username.form-control(type='text' name='username' placeholder='Enter your username')
-
-      .form-group.row
-        .col-sm-2
-          label.control-label(for='password') Password:
-        .col-sm-10
-          .input-group
-            span.input-group-addon
-              i.glyphicon.glyphicon-lock
-            input#password.form-control(type='password' name='password' placeholder='Enter your password')
-
-      .form-group.row
-        .col-sm-2
-        .col-sm-10
-          button.btn.btn-primary(type='submit') Login
-          = ' '
-          a.btn.btn-default(href='/' name='cancel' role='button') Cancel
+    form.md-form(method='POST' action='')
+      .md-field
+        label.md-field__label(for='username')= t('auth.username')
+        input#username.md-input(type='text' name='username' placeholder=t('auth.usernamePlaceholder') autocomplete='username' required)
+      .md-field
+        label.md-field__label(for='password')= t('auth.password')
+        input#password.md-input(type='password' name='password' placeholder=t('auth.passwordPlaceholder') autocomplete='current-password' required)
+      .md-form-actions
+        button.md-button.md-button--filled(type='submit')
+          +icon('login')
+          span= t('auth.loginButton')
+        a.md-button.md-button--text(href='/')= t('common.cancel')

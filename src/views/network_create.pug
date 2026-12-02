@@ -6,28 +6,29 @@
 extends controller_layout
 
 block content
-  .row
-    .col-sm-12
-      h1= title
+  .md-page
+    .md-page-header
+      div
+        h1= title
+        p.md-muted= t('networkCreate.subtitle')
 
-  if error
-     b #{error}
-  else
-
-    form(method='POST' action='')
-      .form-group.row
-        .col-sm-2
-          label(for='name') Network name:
-        .col-sm-10
-          input#name.form-control(type='text' name='name' placeholder='Enter new network name' value=(undefined===name ? '' : name.name))
-
-      .form-group.row
-        .col-sm-12
-          button.btn.btn-primary(type='submit') Create Network
-
-    if errors
-      .row
-        .col-sm-12
-          ul
-            for err in errors
-              li!= err.msg
+    if error
+      .md-card.md-card--error
+        p= error
+    else
+      .md-card.md-card--outlined
+        form.md-form(method='POST' action='')
+          .md-field
+            label.md-field__label(for='name')= t('networkCreate.name')
+            input#name.md-input(type='text' name='name' required maxlength='255' placeholder=t('networkCreate.placeholder') value=(undefined===name ? '' : name.name))
+          if errors
+            .md-alert.md-alert--error
+              +icon('warning')
+              ul.md-error-list
+                each err in errors
+                  li= err.msg
+          .md-form-actions
+            button.md-button.md-button--filled(type='submit')
+              +icon('add')
+              span= t('networkCreate.submit')
+            a.md-button.md-button--text(href='/controller/networks')= t('common.cancel')

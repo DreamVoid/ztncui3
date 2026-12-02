@@ -6,8 +6,14 @@
 extends login_layout
 
 block login_content
-  h1!= title
-
-  h2
-    a(href='https://zerotier.com' target='_blank') ZeroTier 
-    | network controller UI
+  .md-stack
+    div
+      h1= t('auth.frontTitle')
+      p.md-muted= t('auth.frontSubtitle')
+    .md-form-actions
+      a.md-button.md-button--filled(href='/login')
+        +icon('login')
+        span= t('auth.signIn')
+      a.md-button.md-button--outlined(href='https://zerotier.com' target='_blank' rel='noopener')
+        +icon('open-in-new')
+        span zerotier.com

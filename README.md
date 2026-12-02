@@ -18,7 +18,7 @@ See [https://github.com/key-networks/ztncui-aio](https://github.com/key-networks
 Relative directory references below are relative to the cloned ztncui directory.
 
 ### Prerequisites
-* ztncui is a [node.js](https://nodejs.org) [Express](https://expressjs.com) application that requires [node.js](https://nodejs.org) v14.
+* ztncui is a [node.js](https://nodejs.org) [Express](https://expressjs.com) application that requires [node.js](https://nodejs.org) **v26 or newer**.
 
 * ztncui uses argon2 for password hashing. Argon2 needs the following:
   1. g++
@@ -27,9 +27,15 @@ Relative directory references below are relative to the cloned ztncui directory.
 sudo npm install -g node-gyp
 ```
 
-* ztncui requires [ZeroTier One](https://www.zerotier.com/download.shtml) to be installed on the same machine.  This will run as the network controller to establish ZeroTier networks.
+* ztncui requires [ZeroTier One](https://www.zerotier.com/download.shtml) to be installed on the same machine. This node runs the embedded network controller.
 
-* ztncui has been developed on a Linux platform and expects the ZT home directory to be in `/var/lib/zerotier-one`.
+> **ZeroTier 1.16 and later:** the controller is no longer included in default ZeroTier binaries. Build ZeroTier with `make ZT_NONFREE=1` (or use a controller-enabled package) if you want ztncui to manage networks. The home page shows whether the controller API is available.
+
+* ztncui has been developed on a Linux platform and expects the ZT home directory to be in `/var/lib/zerotier-one`. On Windows, the token is read from `%ProgramData%\ZeroTier\One\authtoken.secret`; set `ZT_HOME` to override the location.
+
+* The web interface uses a hand-written Material 3 design system. Bootstrap, jQuery and Glyphicons are no longer required.
+
+* The interface is available in English and Simplified Chinese. The language selector in the top app bar remembers the choice in a cookie; on first visit the browser's `Accept-Language` preference is used. Additional locales can be added under `src/locales` and registered in `src/lib/i18n.js`.
 
 ### Installing
 ##### 1. Clone the repository on a machine running ZeroTier One:
@@ -41,6 +47,11 @@ git clone https://github.com/key-networks/ztncui
 ```shell
 cd ztncui/src
 npm install
+```
+
+Run the unit tests with:
+```shell
+npm test
 ```
 
 ##### 3. authtoken.secret
@@ -68,21 +79,24 @@ You can specify in the `.env` file a different address for the zerotier-one API 
 ZT_ADDR=localhost:9995
 ```
 
+Set `ZT_HOME` if the ZeroTier home directory (containing `authtoken.secret`) is not in the platform default location.
 
-##### 4. Run in production mode
+Set `SESSION_SECURE=true` when ztncui is served over HTTPS so the session cookie is marked secure.
+
+##### 5. Run in production mode
 To run the server in production mode, add the following to the `.env` file (see 3B above):
 ```
 NODE_ENV=production
 ```
 Without this, the template engine always re-compiles the pug file when rendering (taking ~200 ms!)
 
-##### 5. Copy the default passwd file
+##### 6. Copy the default passwd file
 To prevent git from over-writing your password file every time you pull updates from the repository, the etc/passwd file has been added to .gitignore.  So you need to copy the default file after the first time you do a git clone.  All these things ideally need to be done with a package installer script:
 ```shell
 cp -v etc/default.passwd etc/passwd
 ```
 
-##### 6. Start the app manually:
+##### 7. Start the app manually:
 ```shell
 npm start
 ```
@@ -91,7 +105,7 @@ This will run the app on TCP port 3000 by default.  If port 3000 is already in u
 HTTP_PORT=3456
 ```
 
-##### 7. Start the app automatically
+##### 8. Start the app automatically
 To start the app automatically, something like [PM2](http://pm2.keymetrics.io) can be used.  Install it with:
 ```shell
 sudo npm install -g pm2
@@ -114,14 +128,14 @@ Save the current PM2 process list so that ztncui will restart across reboots:
 pm2 save
 ```
 
-##### 8. Test access on http://localhost:3000
+##### 9. Test access on http://localhost:3000
   If the machine has a GUI and GUI web browser, then use it to access the app, otherwise use a text web browser like Lynx or a CLI web browser like curl:
 ```shell
 curl http://localhost:3000
 ```
 You should see the front page of the app (or the raw HTML with curl).
 
-##### 9. Remote access via HTTPS
+##### 10. Remote access via HTTPS
 This app listens for HTTP requests on the looback interface (default port 3000).  It can be reverse proxied by Nginx (which can proxy the HTTP as HTTPS), or accessed over an SSH tunnel as described below.
 
 The app can be made to listen on all interfaces for HTTP requests by setting HTTP_ALL_INTERFACES in the `.env` file, e.g.:
@@ -200,7 +214,7 @@ For HTTPS you obviously need a TLS (SSL) certificate and private key pair.  Ther
 Once you have a certificate at `etc/tls/fullchain.pem` and private key at `etc/tls/privkey.pem`, you should be able to access ztncui over HTTPS on the port specified by HTTPS_PORT.
 
 
-##### 10. Remote access via SSH
+##### 11. Remote access via SSH
 ###### SSH tunnel from Linux / Unix / macOS client
 An SSH tunnel can be established with:
 ```shell
@@ -237,19 +251,27 @@ You will be prompted to change the default password.
 It's a good idea to create your own username and delete the default admin account.  You can do this by clicking on the **Users** tab and then the **Create user** tab.  Note that you then have to log out and log in as the new user before you can delete the default admin account.
 
 ### Networks
-Click on the **Home** tab to get to the network controller home page.  From there you can click on the **Networks** tab to see the existing networks configured on the network controller (probably none if you have just set it up).
+Click on the **Home** tab to get to the network controller home page. From there you can click on the **Networks** tab to see the existing networks configured on the network controller (probably none if you have just set it up).
+
+Each network page has tabs for **Members**, **Basics**, **IPv4**, **IPv6**, **Pools**, **Routes**, **DNS**, **Relays** and **Easy setup**.
+
+#### Network-specific relays
+On ZeroTier 1.16 and newer, the **Relays** tab lets you designate one or more ZeroTier addresses as relays for a network. Relays are used in preference to roots when members cannot establish a direct path. They do not need to join the network, but they must have a stable, reachable endpoint. This feature is a preview in ZeroTier 1.16.x and the page explains the requirements.
+
+#### Member names and status
+Member names are stored in the ZeroTier controller (1.14+). For older controllers ztncui falls back to its local `etc/storage` store. Member status and latency are read from the controller node's local `/peer` table; if the controller node is not a member of the network, some members may show “No peer data”. Zero latency is treated as an unknown measurement rather than “0 ms”.
 
 #### Create a new network
 Click on the **Add network** tab to create a new ZeroTier network that is controlled by the network controller.  Give it a name and click **Create Network**.  You will then be taken back to the **Networks** page that lists all the networks on the controller.
 
 #### Delete a network
-On the **Networks** page, click the trash can icon to delete a network.  You will be warned that this action cannot be undone.  Click the **Delete** button to confirm the action.
+On the **Networks** page, click **Delete** for a network. A confirmation dialog is shown because this action cannot be undone.
 
 #### Change network name
-On the **Networks** page, click the name of the network to rename it.
+Open a network and use the pencil button next to its name, or edit the name on the **Basics** tab.
 
 #### Easy network setup
-On the **Networks** page, click **easy setup** for the network that you want to auto-configure.  Click **Generate network address** to assign a random network address, or manually enter the network address in CIDR notation.  The start and end of the IP assignment pool will be automatically calculated, but these can be manually adjusted.  Click **Submit** to apply the configuration.  You should then get a notice that the network setup succeeded.
+Open a network and select **Easy setup** to auto-configure it.  Click **Generate network address** to assign a random network address, or manually enter the network address in CIDR notation.  The start and end of the IP assignment pool will be automatically calculated, but these can be manually adjusted.  Click **Submit** to apply the configuration.  You should then get a notice that the network setup succeeded.
 
 Note that the **easy setup** only works for IPv4 at this stage.  To set up IPv6, follow the **detail** link for a network from the **Networks** page and set up each property manually.
 

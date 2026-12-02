@@ -1,0 +1,90 @@
+//-
+  ztncui - ZeroTier network controller UI
+  Copyright (C) 2017-2021  Key Networks (https://key-networks.com)
+  Licensed under GPLv3 - see LICENSE for details.
+
+extends network_layout
+
+block net_content
+  if !supports_relays
+    .md-alert.md-alert--warning
+      +icon('warning')
+      div
+        strong= t('relays.requires')
+        p
+          = t('relays.controllerReports', { version: zt_status ? zt_status.version : t('common.unknown') }) + ' '
+          = t('relays.upgrade')
+  else
+    .md-alert.md-alert--info
+      +icon('info')
+      div
+        strong= t('relays.preview')
+        p= t('relays.previewText')
+        p.md-small= t('relays.previewSmall')
+
+  if relay_error
+    .md-alert.md-alert--error
+      +icon('warning')
+      span= relay_error
+  if message
+    .md-alert.md-alert--success
+      +icon('check')
+      span= message
+
+  .md-card.md-card--outlined
+    .md-card__header
+      h2.md-card__title= t('relays.title')
+    if relays && relays.length
+      .md-table-wrap
+        table.md-table
+          thead
+            tr
+              th= t('relays.address')
+              th= t('relays.status')
+              th= t('relays.latency')
+              th= t('relays.version')
+              th
+          tbody
+            each relay in relays
+              - const state = relay.display ? relay.display.state : 'UNKNOWN';
+              tr
+                td
+                  code.md-mono= relay.address
+                td
+                  span.md-chip(class=(state === 'ONLINE' ? 'md-chip--success' : (state === 'UNKNOWN' ? '' : (state === 'TCP_RELAY' ? 'md-chip--warning' : 'md-chip--error'))))
+                    = t(relay.display && relay.display.labelKey ? relay.display.labelKey : 'peer.unknown')
+                td
+                  = (relay.display && relay.display.latencyMs !== null && relay.display.latencyMs !== undefined) ? t('network.latencyValue', { ms: relay.display.latencyMs }) : t('common.notAvailable')
+                td
+                  = (relay.display && relay.display.version) ? relay.display.version : t('common.notAvailable')
+                td.md-table__actions
+                  if supports_relays
+                    form(method='POST' action='/controller/network/' + network.nwid + '/relays/' + relay.address + '/delete' data-confirm=t('relays.removeConfirm', { address: relay.address }))
+                      button.md-icon-button(type='submit' aria-label=t('relays.removeAria') title=t('relays.removeAria'))
+                        +icon('delete')
+    else
+      .md-empty
+        +icon('relay')
+        p= t('relays.none')
+
+    if supports_relays
+      h3= t('relays.add')
+      form.md-form(method='POST' action='/controller/network/' + network.nwid + '/relays')
+        input(type='hidden' name='action' value='add')
+        .md-form-grid
+          .md-field
+            label.md-field__label(for='relay')= t('relays.addressLabel')
+            input#relay.md-input(type='text' name='relay' required pattern='[0-9a-fA-F]{10}' maxlength='10' placeholder=t('relays.addressPlaceholder'))
+            span.md-help= t('relays.addressHelp')
+        .md-form-actions
+          button.md-button.md-button--filled(type='submit')
+            +icon('add')
+            span= t('relays.addButton')
+
+  .md-card.md-card--outlined
+    h2= t('relays.notes')
+    ul
+      li= t('relays.note1')
+      li= t('relays.note2')
+      li= t('relays.note3')
+      li= t('relays.note4')

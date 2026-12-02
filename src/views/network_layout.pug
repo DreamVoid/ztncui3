@@ -5,22 +5,59 @@
 
 extends controller_layout
 
+mixin network_tab(href, key, labelKey, iconName)
+  - const activeSection = (navigate && navigate.section) ? navigate.section : ''
+  a.md-tab(
+    class=(activeSection === key ? 'is-active' : '')
+    href=href
+    aria-current=(activeSection === key ? 'page' : false)
+  )
+    +icon(iconName)
+    span= t(labelKey)
+
 block content
   if error
-     b #{error}
+    .md-page
+      .md-card.md-card--error
+        h2= t('network.loadError')
+        p= error
+        a.md-button.md-button--outlined(href='/controller/networks')= t('network.backToNetworks')
   else
-    .row
-      .col-sm-10
-        block network_title
-          h2
-            | Network 
-            a(href='/controller/network/' + network.nwid) #{network.name}
-            |  (#{network.nwid}):
-        block title
-          if title
-            h3= title
+    - const nwurl = '/controller/network/' + network.nwid;
+    .md-page
+      .md-page-header
+        div
+          block network_title
+            .md-network-title
+              h1(data-network-name-display)
+                span(data-network-name)= network.name
+                button.md-icon-button(type='button' data-edit-network-name aria-label=t('network.rename') title=t('network.rename'))
+                  +icon('edit')
+              form.md-inline-form.md-network-name-form(data-network-name-form hidden method='POST' action=nwurl + '/name')
+                input.md-input.md-input--inline.md-network-name-input(type='text' name='name' data-network-name-input maxlength='255' required aria-label=t('network.rename'))
+                button.md-button.md-button--filled.md-button--small(type='submit')= t('network.saveName')
+                button.md-button.md-button--text.md-button--small(type='button' data-edit-network-name-cancel)= t('common.cancel')
+          .md-page-header__meta
+            code.md-mono= network.nwid
+            button.md-icon-button(type='button' data-copy=network.nwid aria-label=t('network.copyNetworkId') title=t('network.copyNetworkId'))
+              +icon('copy')
+            span.md-chip(class=(network.private ? 'md-chip--warning' : 'md-chip--success'))
+              = network.private ? t('network.private') : t('network.public')
+            if network.relays && network.relays.length
+              span.md-chip.md-chip--info
+                = network.relays.length === 1 ? t('network.relayCountOne') : t('network.relayCount', { count: network.relays.length })
 
-      .col-sm-2
-        h2.right
-          a.btn.btn-default(href=navigate.whence role='button') Back
-    block net_content
+      nav.md-tabs(aria-label=t('network.sections'))
+        +network_tab(nwurl + '#members', 'members', 'tab.members', 'group')
+        +network_tab(nwurl + '/settings', 'settings', 'tab.basics', 'settings')
+        +network_tab(nwurl + '/v4AssignMode', 'v4', 'tab.ipv4', 'lan')
+        +network_tab(nwurl + '/v6AssignMode', 'v6', 'tab.ipv6', 'lan')
+        +network_tab(nwurl + '/ipAssignmentPools', 'pools', 'tab.pools', 'add')
+        +network_tab(nwurl + '/routes', 'routes', 'tab.routes', 'route')
+        +network_tab(nwurl + '/dns', 'dns', 'tab.dns', 'dns')
+        +network_tab(nwurl + '/relays', 'relays', 'tab.relays', 'relay')
+        +network_tab(nwurl + '/easy', 'easy', 'tab.easy', 'settings')
+
+      - const sectionName = (navigate && navigate.section) ? navigate.section : '';
+      .md-section-content(data-network-section=sectionName)
+        block net_content

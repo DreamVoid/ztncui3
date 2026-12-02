@@ -3,44 +3,126 @@
   Copyright (C) 2017-2021  Key Networks (https://key-networks.com)
   Licensed under GPLv3 - see LICENSE for details.
 
-mixin nav_item(name, displayName, href)
-  li(class=((navigate && navigate.active === name) ? 'active' : ''))
-    a(href=href) #{displayName}
+mixin icon(name, className)
+  svg(class=(className || 'md-icon') aria-hidden='true' focusable='false')
+    use(href='/images/icons.svg#' + name)
+
+mixin nav_item(name, displayName, href, iconName)
+  li
+    a.md-nav-item(
+      class=((navigate && navigate.active === name) ? 'is-active' : '')
+      href=href
+      aria-current=((navigate && navigate.active === name) ? 'page' : false)
+    )
+      +icon(iconName || 'lan')
+      span= t(displayName)
 
 mixin json_value(value)
   - if ((!!value ) && (value.constructor == Object || value.constructor == Array))
-      code(style='white-space: pre;')= JSON.stringify(value, null, 2)
+      pre.md-code= JSON.stringify(value, null, 2)
   - else
       code= value
 
 doctype html
-html(lang='en')
+html(lang=htmlLang data-theme=theme.explicit data-theme-preference=theme.preference data-theme-source=theme.source)
   head
     title= title
     meta(charset='utf-8')
     meta(name='viewport', content='width=device-width, initial-scale=1')
-    link(rel='stylesheet', href='/bscss/bootstrap.min.css')
-    link(rel='stylesheet', href='/stylesheets/style.css')
-    script(src='/jqjs/jquery.min.js')
-    script(src='/bsjs/bootstrap.min.js')
-  body
-    nav.navbar.navbar-inverse.navbar-fixed-top
-      .container-fluid
-        .navbar-header
-          button.navbar-toggle(type='button' data-toggle='collapse' data-target='#BarNav')
-            span.icon-bar
-            span.icon-bar
-            span.icon-bar
-          a.navbar-brand(href='https://key-networks.com' target='_blank')
-            img(src='/images/key-logo.svg' alt='Key Networks logo' height='25px' width='25px' style='display: inline')
-            |  Key Networks
-        .collapse.navbar-collapse(id='BarNav')
-          ul.nav.navbar-nav
-            block nav_items
-          ul.nav.navbar-nav.navbar-right
-            li
-              block nav_login
-                a(href='/logout')
-                  span.glyphicon.glyphicon-log-out
-                  |  Logout
-    block body_content
+    meta(name='color-scheme', content=theme.colorScheme)
+    script(data-cfasync='false', nonce=cspNonce).
+      (function () {
+        var root = document.documentElement;
+        var preference = root.dataset.themePreference || 'system';
+
+        // Cookies are authoritative; fall back to the previous localStorage
+        // preference once so existing users keep their saved theme.
+        if (root.dataset.themeSource === 'default') {
+          try {
+            var stored = localStorage.getItem('ztncui-theme');
+            if (stored === 'light' || stored === 'dark' || stored === 'system') {
+              preference = stored;
+            }
+          } catch (err) {
+            /* storage may be disabled */
+          }
+        }
+
+        if (preference === 'system') {
+          root.removeAttribute('data-theme');
+        } else {
+          root.dataset.theme = preference;
+        }
+        root.dataset.themePreference = preference;
+
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) {
+          meta.setAttribute('content', preference === 'system' ? 'light dark' : preference);
+        }
+
+        try {
+          document.cookie = 'ztncui-theme=' + preference
+            + '; Path=/; Max-Age=31536000; SameSite=Lax'
+            + (location.protocol === 'https:' ? '; Secure' : '');
+        } catch (err) {
+          /* cookies may be disabled */
+        }
+      })();
+    link(rel='stylesheet', href='/stylesheets/md3/tokens.css')
+    link(rel='stylesheet', href='/stylesheets/md3/base.css')
+    link(rel='stylesheet', href='/stylesheets/md3/components.css')
+    link(rel='stylesheet', href='/stylesheets/md3/layout.css')
+    script(data-cfasync='false', src='/js/i18n.js' defer)
+    script(data-cfasync='false', src='/js/app.js' defer)
+    script(data-cfasync='false', src='/js/tab-nav.js' defer)
+    script(data-cfasync='false', src='/js/network-name.js' defer)
+  body(data-i18n=JSON.stringify(clientI18n))
+    a.md-skip-link(href='#main-content')= t('common.skipToContent')
+
+    header.md-top-app-bar
+      button.md-icon-button(type='button' data-drawer-toggle aria-label=t('common.toggleNavigation') aria-controls='app-drawer' aria-expanded='true')
+        +icon('menu')
+      .md-top-app-bar__title
+        img.md-top-app-bar__logo(src='/images/key-logo.svg' alt='' width='32' height='32' aria-hidden='true')
+        .md-top-app-bar__heading
+          span.md-top-app-bar__brand ztncui
+          span.md-top-app-bar__subtitle= t('app.subtitle')
+      .md-top-app-bar__actions
+        .md-locale-menu(data-locale-menu data-locale-current=locale)
+          button#locale-menu-button.md-icon-button.md-locale-button(type='button' data-locale-toggle aria-haspopup='menu' aria-expanded='false' aria-controls='locale-menu-panel' aria-label=t('common.language') title=t('common.language'))
+            +icon('translate')
+          form#locale-menu-panel.md-locale-menu__panel(method='POST' action='/locale' role='menu' aria-labelledby='locale-menu-button' hidden data-locale-panel)
+            input(type='hidden' name='returnTo' value=currentUrl)
+            each item in locales
+              - const isSelected = item.code === locale
+              button.md-menu-item(type='submit' name='locale' value=item.code role='menuitemradio' aria-checked=(isSelected ? 'true' : 'false') class=(isSelected ? 'is-selected' : '') data-locale-option=item.code)
+                span.md-menu-item__label= item.label
+                if isSelected
+                  +icon('check', 'md-icon md-menu-item__check')
+          noscript
+            form.md-locale-form(method='POST' action='/locale')
+              input(type='hidden' name='returnTo' value=currentUrl)
+              label.md-sr-only(for='locale-select')= t('common.language')
+              select#locale-select.md-input.md-locale-select(name='locale' aria-label=t('common.language'))
+                each item in locales
+                  option(value=item.code selected=(item.code === locale))= item.label
+              button.md-button.md-button--text.md-button--small(type='submit')= t('common.apply')
+        button.md-icon-button(type='button' data-theme-toggle aria-label=t('common.changeColorTheme'))
+          +icon('dark-mode')
+        block top_bar_actions
+          a.md-icon-button(href='/logout' aria-label=t('common.logout') title=t('common.logout'))
+            +icon('logout')
+
+    .md-drawer-scrim(data-drawer-scrim)
+    nav#app-drawer.md-navigation-drawer(aria-label=t('common.mainNavigation'))
+      ul.md-nav-list
+        block nav_items
+
+    main#main-content.md-main
+      .md-content
+        block body_content
+
+    #page-announcer.md-sr-only(aria-live='polite' aria-atomic='true')
+    #snackbar.md-snackbar(role='status' aria-live='polite' hidden)
+
+    block scripts

@@ -4,40 +4,54 @@
   Licensed under GPLv3 - see LICENSE for details.
 */
 
-const got = require('got');
-const ipaddr = require('ip-address');
 const token = require('./token');
+const { canonicalTarget } = require('../lib/validators');
 
 const ZT_ADDR = process.env.ZT_ADDR || 'localhost:9993';
+const ZT_URL = /^https?:\/\//.test(ZT_ADDR) ? ZT_ADDR : 'http://' + ZT_ADDR;
+const ZT_TIMEOUT_MS = 5000;
 
-const init_options = async function() {
-  let tok = null;
+async function ztRequest(path, { method = 'GET', body, timeout = ZT_TIMEOUT_MS } = {}) {
+  const authToken = await token.get();
+  const headers = { 'X-ZT1-Auth': authToken };
+  let payload;
 
-  try {
-    tok = await token.get();
-  } catch (err) {
-    throw(err);
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
   }
 
-  options = {
-    json: true,
-    headers: {
-      'X-ZT1-Auth': tok
+  const response = await fetch(ZT_URL + path, {
+    method,
+    headers,
+    body: payload,
+    signal: AbortSignal.timeout(timeout),
+  });
+
+  const text = await response.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch (err) {
+      data = text;
     }
   }
 
-  return options;
+  if (!response.ok) {
+    const error = new Error('ZeroTier API ' + method + ' ' + path
+      + ' failed: ' + response.status + ' ' + response.statusText);
+    error.statusCode = response.status;
+    error.body = data;
+    throw error;
+  }
+
+  return data;
 }
+exports.ztRequest = ztRequest;
 
 const get_zt_status = async function() {
-  const options = await init_options();
-
-  try {
-    const response = await got(ZT_ADDR + '/status', options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  return ztRequest('/status');
 }
 exports.get_zt_status = get_zt_status;
 
@@ -46,82 +60,59 @@ const get_zt_address = async function() {
 }
 exports.get_zt_address = get_zt_address;
 
+exports.get_controller_status = async function() {
+  return ztRequest('/controller');
+}
+
 exports.network_list = async function() {
-  const options = await init_options();
+  const nwids = await ztRequest('/controller/network');
+  const networks = [];
 
-  let network = {};
-  let networks = [];
-  let nwids = [];
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network', options);
-    nwids = response.body;
-  } catch(err) {
-    throw(err);
-  }
-
-  for (let nwid of nwids) {
-    try {
-      const response = await got(ZT_ADDR + '/controller/network/'
-                                                              + nwid, options);
-      network = (({name, nwid}) => ({name, nwid}))(response.body);
-      networks.push(network);
-    } catch(err) {
-      throw(err);
-    }
+  for (const nwid of nwids) {
+    const network = await ztRequest('/controller/network/' + nwid);
+    networks.push({ name: network.name, nwid: network.nwid });
   }
   return networks;
 }
 
-const network_detail = async function(nwid) {
-  const options = await init_options();
+exports.network_list_meta = async function() {
+  return ztRequest('/unstable/controller/network');
+}
 
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                                              + nwid, options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+const network_detail = async function(nwid) {
+  return ztRequest('/controller/network/' + nwid);
 }
 exports.network_detail = network_detail;
 
 exports.network_create = async function(name) {
-  const options = await init_options();
-  options.method = 'POST';
-  options.body = name;
-
   const zt_address = await get_zt_address();
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                              + zt_address + '______', options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  return ztRequest('/controller/network/' + zt_address + '______', {
+    method: 'POST',
+    body: name,
+  });
 }
 
 exports.network_delete = async function(nwid) {
-  const options = await init_options();
-  options.method = 'DELETE';
+  const network = await ztRequest('/controller/network/' + nwid, { method: 'DELETE' });
+  network.deleted = true;
+  return network;
+}
 
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                                              + nwid, options);
-    response.body.deleted = true;
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+exports.network_relays = async function(nwid) {
+  const network = await network_detail(nwid);
+  return Array.isArray(network.relays) ? network.relays : [];
+}
+
+exports.set_network_relays = async function(nwid, relays) {
+  return ztRequest('/controller/network/' + nwid, {
+    method: 'POST',
+    body: { relays: relays },
+  });
 }
 
 exports.ipAssignmentPools = async function(nwid, ipAssignmentPool, action) {
-  const options = await init_options();
-  options.method = 'POST';
-
   const network = await network_detail(nwid);
-  let ipAssignmentPools = network.ipAssignmentPools;
+  let ipAssignmentPools = network.ipAssignmentPools || [];
 
   if (action === 'add') {
     ipAssignmentPools.push(ipAssignmentPool);
@@ -132,60 +123,39 @@ exports.ipAssignmentPools = async function(nwid, ipAssignmentPool, action) {
     ipAssignmentPools = ipAssignmentPools.filter(p => p != pool);
   }
 
-  options.body = { ipAssignmentPools: ipAssignmentPools };
-
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                                              + nwid, options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  return ztRequest('/controller/network/' + nwid, {
+    method: 'POST',
+    body: { ipAssignmentPools: ipAssignmentPools },
+  });
 }
 
 exports.ipAssignmentDelete = async function(nwid, id, ipAssignmentIndex) {
-  const options = await init_options();
-  options.method = 'POST';
-
-  try {
-    const member = await member_detail(nwid, id);
-    const ipAssignments = member.ipAssignments;
-    ipAssignments.splice(ipAssignmentIndex, 1);
-    options.body = { ipAssignments: ipAssignments };
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                            + nwid + '/member/' + id, options);
-    response.body.deleted = true;
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  const member = await member_detail(nwid, id);
+  const ipAssignments = member.ipAssignments || [];
+  ipAssignments.splice(Number(ipAssignmentIndex), 1);
+  const updated = await ztRequest('/controller/network/' + nwid + '/member/' + id, {
+    method: 'POST',
+    body: { ipAssignments: ipAssignments },
+  });
+  updated.deleted = true;
+  return updated;
 }
 
 exports.ipAssignmentAdd = async function(nwid, id, ipAssignment) {
-  const options = await init_options();
-  options.method = 'POST';
-
-  try {
-    const member = await member_detail(nwid, id);
-    const ipAssignments = member.ipAssignments;
-    ipAssignments.push(ipAssignment.ipAddress);
-    options.body = { ipAssignments: ipAssignments };
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                            + nwid + '/member/' + id, options);
-    response.body.added = true;
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  const member = await member_detail(nwid, id);
+  const ipAssignments = member.ipAssignments || [];
+  ipAssignments.push(ipAssignment.ipAddress);
+  const updated = await ztRequest('/controller/network/' + nwid + '/member/' + id, {
+    method: 'POST',
+    body: { ipAssignments: ipAssignments },
+  });
+  updated.added = true;
+  return updated;
 }
 
 exports.routes = async function(nwid, route, action) {
-  const options = await init_options();
-  options.method = 'POST';
-
   const network = await network_detail(nwid);
-  let routes = network.routes;
+  let routes = network.routes || [];
   route.target = canonicalTarget(route.target);
 
   const route_to_del = routes.find(rt => canonicalTarget(rt.target) === route.target);
@@ -204,129 +174,74 @@ exports.routes = async function(nwid, route, action) {
     }
   }
 
-  options.body = { routes: routes };
-
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                                              + nwid, options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
-}
-
-function canonicalTarget(target) {
-  const target6 = new ipaddr.Address6(target);
-  if (target6.isValid()) {
-    const parts = target.split('/');
-    return target6.canonicalForm() + '/' + parts[1];
-  }
-  return target;
+  return ztRequest('/controller/network/' + nwid, {
+    method: 'POST',
+    body: { routes: routes },
+  });
 }
 
 exports.network_object = async function(nwid, object) {
-  const options = await init_options();
-  options.method = 'POST';
-  options.body = object;
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                                              + nwid, options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  return ztRequest('/controller/network/' + nwid, {
+    method: 'POST',
+    body: object,
+  });
 }
 
 exports.members = async function(nwid) {
-  const options = await init_options();
+  return ztRequest('/controller/network/' + nwid + '/member');
+}
 
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                                  + nwid + '/member', options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+exports.members_bulk = async function(nwid) {
+  return ztRequest('/unstable/controller/network/' + nwid + '/member');
 }
 
 const member_detail = async function(nwid, id) {
-  const options = await init_options();
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                            + nwid + '/member/' + id, options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  return ztRequest('/controller/network/' + nwid + '/member/' + id);
 }
 exports.member_detail = member_detail;
 
 exports.member_object = async function(nwid, id, object) {
-  const options = await init_options();
-  options.method = 'POST';
-  options.body = object;
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                            + nwid + '/member/' + id, options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  return ztRequest('/controller/network/' + nwid + '/member/' + id, {
+    method: 'POST',
+    body: object,
+  });
 }
 
 exports.member_delete = async function(nwid, id) {
-  const options = await init_options();
-  options.method = 'DELETE';
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                            + nwid + '/member/' + id, options);
-    response.body.deleted = true;
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+  const member = await ztRequest('/controller/network/' + nwid + '/member/' + id, {
+    method: 'DELETE',
+  });
+  member.deleted = true;
+  return member;
 }
 
 exports.network_easy_setup = async function(nwid,
                                             routes,
                                             ipAssignmentPools,
                                             v4AssignMode) {
-  const options = await init_options();
-  options.method = 'POST';
-  options.body =
-    {
+  return ztRequest('/controller/network/' + nwid, {
+    method: 'POST',
+    body: {
       ipAssignmentPools: ipAssignmentPools,
       routes: routes,
-      v4AssignMode: v4AssignMode
-    };
-
-  try {
-    const response = await got(ZT_ADDR + '/controller/network/'
-                                                              + nwid, options);
-    return response.body;
-  } catch(err) {
-    throw(err);
-  }
+      v4AssignMode: v4AssignMode,
+    },
+  });
 }
 
 exports.peers = async function() {
-  const options = await init_options();
-  const response = await got(ZT_ADDR + '/peer', options);
-  return response.body;
+  try {
+    return await ztRequest('/peer');
+  } catch (err) {
+    return [];
+  }
 }
 
 exports.peer = async function(id) {
-  const options = await init_options();
   try {
-    const response = await got(ZT_ADDR + '/peer/' + id, options);
-    return response.body;
+    return await ztRequest('/peer/' + id);
   } catch (error) {
-    if (error instanceof got.HTTPError && error.statusCode == 404) {
+    if (error.statusCode == 404) {
       return null;
     }
     throw error;

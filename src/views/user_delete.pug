@@ -7,26 +7,33 @@ extends users_layout
 
 block users_content
   if user === null
-    .alert.alert-warning
-      strong No such user
-
+    .md-alert.md-alert--warning
+      +icon('warning')
+      span= t('userDelete.noSuchUser')
   else if self_delete === true
-    .alert.alert-danger
-      strong You may not delete yourself
-
+    .md-alert.md-alert--error
+      +icon('warning')
+      span= t('userDelete.self')
   else if deleted
-    .alert.alert-success
-      strong #{user.name} was deleted
-
+    .md-card.md-card--success
+      h2= t('userDelete.deleted')
+      p= t('userDelete.deletedText', { name: user.name })
+      a.md-button.md-button--outlined(href='/users')= t('users.backToUsers')
   else
-    .alert.alert-danger
-      strong Warning! Deleting a user cannot be undone
-    form(method='POST' action='')
-      button.btn.btn-danger(type='submit', name='delete' value='delete') Delete #{user.name}
-      = ' '
-      a.btn.btn-default(href='/users', name='cancel', role='button') Cancel
+    .md-card.md-card--outlined
+      .md-card__header
+        h2.md-card__title= t('userDelete.title')
+      p= t('userDelete.warning', { name: user.name })
+      form(method='POST' action='' data-confirm=t('userDelete.confirm', { name: user.name }))
+        .md-form-actions
+          button.md-button.md-button--danger(type='submit', name='delete', value='delete')
+            +icon('delete')
+            span= t('userDelete.button')
+          a.md-button.md-button--text(href='/users', name='cancel')= t('common.cancel')
 
   if errors
-    ul
-      for err in errors
-        li!= err.msg
+    .md-alert.md-alert--error
+      +icon('warning')
+      ul.md-error-list
+        for err in errors
+          li= err.msg

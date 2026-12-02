@@ -7,24 +7,31 @@ extends network_layout
 
 block net_content
   if member.deleted
-    .alert.alert-success
-      strong #{member.name} (#{member.id}) was deleted
-    a.btn.btn-default(href=('/controller/network/' + network.nwid + '#members') name='networks' role='button') Members
-
+    .md-card.md-card--success
+      h2= t('memberDelete.deleted')
+      p= t('memberDelete.deletedText', { name: member.name || member.id, id: member.id })
+      a.md-button.md-button--outlined(href='/controller/network/' + network.nwid + '#members')= t('memberDelete.back')
   else
-    .alert.alert-info
-      strong
-        ul
-          li To undo a member deletion, just get the member to join the network again.
-          li After deleting a member, you may see them appear in the list of members again.  This is a ZeroTier issue.  Just get the user to leave the network.
+    .md-alert.md-alert--info
+      +icon('info')
+      div
+        p= t('memberDelete.info')
+        p.md-small= t('memberDelete.infoSmall')
 
-    form(method='POST' action='')
-      button.btn.btn-primary(type='submit', name='delete') Delete #{member.name} (#{member.id})
-      = ' '
-      a.btn.btn-default(href='/controller/network/' + network.nwid + '#members',
-                                          name='cancel', role='button') Cancel
+    .md-card.md-card--outlined
+      .md-card__header
+        h2.md-card__title= t('memberDelete.title')
+      p= t('memberDelete.question', { name: member.name || t('member.noName'), id: member.id })
+      form(method='POST' action='' data-confirm=t('network.deleteMemberConfirm', { name: member.name || member.id }))
+        .md-form-actions
+          button.md-button.md-button--danger(type='submit', name='delete')
+            +icon('delete')
+            span= t('memberDelete.button')
+          a.md-button.md-button--text(href='/controller/network/' + network.nwid + '#members')= t('common.cancel')
 
   if errors
-    ul
-      for err in errors
-        li!= err.msg
+    .md-alert.md-alert--error
+      +icon('warning')
+      ul.md-error-list
+        for err in errors
+          li= err.msg

@@ -6,47 +6,52 @@
 extends network_layout
 
 block net_content
-  .row
-    .col-sm-12
-      table.table.table-responsive.table-striped.table-hover
-        tr
-          th
-          th Target
-          th Gateway
-          each route in network.routes
+  .md-card.md-card--outlined
+    .md-card__header
+      h2.md-card__title= t('routes.title')
+    if network.routes && network.routes.length
+      .md-table-wrap
+        table.md-table
+          thead
             tr
-              td(width='3%')
-                a(href='/controller/network/' + network.nwid + '/routes/' + route.target + '/delete')
-                  i.glyphicon.glyphicon-trash
-              td= route.target
-              td= route.via
+              th= t('routes.targetColumn')
+              th= t('routes.gatewayColumn')
+              th
+          tbody
+            each route in network.routes
+              tr
+                td
+                  code.md-mono= route.target
+                td
+                  code.md-mono= route.via || t('common.notAvailable')
+                td.md-table__actions
+                  form(method='POST' action='/controller/network/' + network.nwid + '/routes/' + route.target + '/delete' data-confirm=t('routes.deleteConfirm', { target: route.target }))
+                    button.md-icon-button(type='submit' aria-label=t('routes.deleteAria') title=t('routes.deleteAria'))
+                      +icon('delete')
+    else
+      .md-empty
+        +icon('route')
+        p= t('routes.none')
 
-  .row
-    .col-sm-12
-      h3 Add new route:
-
-  form(method='POST' action='/controller/network/' + network.nwid + '/routes')
-    .form-group.row
-      .col-sm-12
-        label(for='target') Target:
-      .col-sm-12
-        input#target.form-control(type='text' name='target' placeholder='e.g. 10.11.12.0/24' value=(undefined===route? '' : route.target))
-
-    .form-group.row
-      .col-sm-12
-        label(for='via') Gateway:
-      .col-sm-12
-        input#via.form-control(type='text' name='via' placeholder='e.g. 172.16.2.1 or leave blank if the target is the ZT network' value=(undefined===route? '' : route.via))
-
-    .form-group.row
-      .col-sm-12
-        button.btn.btn-primary(type='submit') Submit
-        = ' '
-        a.btn.btn-default(href=('/controller/network/' + network.nwid) name='cancel' role='button') Cancel
-
-  if errors
-    .row
-      .col-sm-12
-        ul
-          for err in errors
-            li!= err.msg
+  .md-card.md-card--outlined
+    h2= t('routes.add')
+    form.md-form(method='POST' action='/controller/network/' + network.nwid + '/routes')
+      .md-form-grid
+        .md-field
+          label.md-field__label(for='target')= t('routes.target')
+          input#target.md-input(type='text' name='target' placeholder=t('routes.targetPlaceholder') required value=(undefined===route ? '' : route.target))
+        .md-field
+          label.md-field__label(for='via')= t('routes.gateway')
+          input#via.md-input(type='text' name='via' placeholder=t('routes.gatewayPlaceholder') value=(undefined===route ? '' : route.via))
+          span.md-help= t('routes.help')
+      if errors
+        .md-alert.md-alert--error
+          +icon('warning')
+          ul.md-error-list
+            each err in errors
+              li= err.msg
+      .md-form-actions
+        button.md-button.md-button--filled(type='submit')
+          +icon('add')
+          span= t('routes.addButton')
+        a.md-button.md-button--text(href='/controller/network/' + network.nwid)= t('common.cancel')

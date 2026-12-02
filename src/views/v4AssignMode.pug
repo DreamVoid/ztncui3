@@ -6,21 +6,21 @@
 extends network_layout
 
 block net_content
-  script.
-    $(function() {
-      $('.checkbox').on('click', function() {
-        $.post('', {'zt': $('#v4AssignModeCheckBox').is(':checked')});
-      });
-    });
-
-  form(method='POST' action='')
-    table.table.table-responsive.table-striped.table-hover
-      tr
-        td(width='3%')
-          input#v4AssignModeCheckBox.checkbox(type='checkbox' checked=(network.v4AssignMode.zt? true : false))
-        td Auto-assign from IP Assignment Pool
-
-  if errors
-    ul
-      for err in errors
-        li!= err.msg
+  .md-card.md-card--outlined
+    h2= t('v4.title')
+    form.md-form(method='POST' action='')
+      .md-field
+        label.md-switch
+          input(type='checkbox' name='zt' value='true' checked=(network.v4AssignMode && network.v4AssignMode.zt))
+          span.md-switch__track
+            span.md-switch__thumb
+          span.md-switch__label= t('v4.auto')
+      if errors
+        .md-alert.md-alert--error
+          +icon('warning')
+          ul.md-error-list
+            each err in errors
+              li= err.msg
+      .md-form-actions
+        button.md-button.md-button--filled(type='submit')= t('common.save')
+        a.md-button.md-button--text(href='/controller/network/' + network.nwid)= t('common.cancel')

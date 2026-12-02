@@ -6,17 +6,27 @@
 extends users_layout
 
 block users_content
-  table.table.table-responsive.table-striped.table-hover
-    each user in users
-      tr
-        td(width='3%')
-          a(href='/users/' + user.name + '/delete')
-            i.glyphicon.glyphicon-trash
-        td(width='15%')
-          a(href='/users/' + user.name + '/password') #{user.name}
-        td(width='82%')
-          a(href='/users/' + user.name + '/password') set password
-
-    else
-      .alert.alert-info
-        strong There are no users on this system
+  if !users || Object.keys(users).length === 0
+    .md-card.md-empty
+      +icon('group')
+      h2= t('users.noUsers')
+      p= t('users.createFirst')
+      a.md-button.md-button--filled(href='/users/create')
+        +icon('add')
+        span= t('users.create')
+  else
+    .md-table-wrap
+      table.md-table
+        thead
+          tr
+            th= t('users.username')
+            th= t('users.actions')
+        tbody
+          each user in users
+            tr
+              td
+                strong= user.name
+              td.md-table__actions
+                a.md-button.md-button--text.md-button--small(href='/users/' + user.name + '/password')= t('users.setPassword')
+                form(method='POST' action='/users/' + user.name + '/delete' data-confirm=t('users.deleteConfirm', { name: user.name }))
+                  button.md-button.md-button--text.md-button--small.md-button--danger-text(type='submit')= t('users.delete')

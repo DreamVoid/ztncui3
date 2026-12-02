@@ -6,15 +6,48 @@
 extends network_layout
 
 block net_content
-  h4
-    | for member #{member.name} (#{member.address}) in network
+  - const display = member.display || {};
+  - const stateClass = display.state === 'ONLINE' ? 'md-chip--success' : (display.state === 'CONTROLLER' ? 'md-chip--info' : 'md-chip--error');
+  - const statusName = t(display.labelKey || 'peer.unknown');
+  - const statusLabel = (display.latencyMs !== null && display.latencyMs !== undefined) ? t('network.statusLatency', { status: statusName, latency: t('network.latencyValue', { ms: display.latencyMs }) }) : statusName;
+  .md-grid
+    .md-card
+      .md-card__header
+        h2.md-card__title= t('member.title')
+      p.md-title-medium= member.name || t('member.noName')
+      p.md-mono.md-small= member.id
+      p
+        span.md-chip(class=stateClass)= statusLabel
+      if display.state !== 'CONTROLLER'
+        p.md-mono.md-small= display.endpoint || t('common.notAvailable')
+      p.md-small
+        = t('member.clientVersion', { version: display.version || ((display.state === 'CONTROLLER' && zt_status) ? zt_status.version : t('member.unknown')) })
 
-  each value, key in member
-    .row
-      .col-sm-2
-        a(href=('/controller/network/' + member.nwid + '/member/' + member.address + '/' + key)) #{key}:
-      .col-sm-10
-        +json_value(value)
+    .md-card
+      .md-card__header
+        h2.md-card__title= t('member.management')
+      .md-row
+        a.md-button.md-button--outlined(href='/controller/network/' + network.nwid + '/member/' + member.id + '/ipAssignments')
+          +icon('add')
+          span= t('member.ipAssignments')
+        form(method='POST' action='/controller/network/' + network.nwid + '/member/' + member.id + '/delete' data-confirm=t('network.deleteMemberConfirm', { name: member.name || member.id }))
+          button.md-button.md-button--danger(type='submit')
+            +icon('delete')
+            span= t('member.delete')
+      p.md-small.md-muted= t('member.deleteNotice')
 
-  a.btn.btn-default(href=('/controller/network/' + member.nwid + "#members") name='networks' role='button' style='margin-top: 10px;')
-    | Members
+  details.md-accordion
+    summary
+      span= t('member.rawObject')
+      +icon('expand-more', 'md-icon md-accordion__chevron')
+    .md-accordion__body
+      each value, key in member
+        if key !== 'peer' && key !== 'display'
+          .md-kv
+            .md-kv__key
+              a(href=('/controller/network/' + member.nwid + '/member/' + member.id + '/' + key))= key
+            div
+              +json_value(value)
+
+  .md-form-actions
+    a.md-button.md-button--outlined(href='/controller/network/' + network.nwid + '#members')= t('member.backToMembers')

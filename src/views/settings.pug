@@ -1,0 +1,70 @@
+//-
+  ztncui - ZeroTier network controller UI
+  Copyright (C) 2017-2021  Key Networks (https://key-networks.com)
+  Licensed under GPLv3 - see LICENSE for details.
+
+extends network_layout
+
+block net_content
+  if message
+    .md-alert.md-alert--success
+      +icon('check')
+      span= message
+  if error
+    .md-alert.md-alert--error
+      +icon('warning')
+      span= error
+
+  .md-card.md-card--outlined
+    .md-card__header
+      h2.md-card__title= t('settings.title')
+    form.md-form(method='POST' action='/controller/network/' + network.nwid + '/settings')
+      .md-form-grid
+        .md-field.md-form-grid__full
+          label.md-field__label(for='name')= t('settings.networkName')
+          input#name.md-input(type='text' name='name' required maxlength='255' value=network.name)
+
+        .md-field
+          label.md-switch
+            input(type='checkbox' name='private' value='true' checked=(network.private ? true : false))
+            span.md-switch__track
+              span.md-switch__thumb
+            span.md-switch__label= t('settings.accessControl')
+          span.md-help= t('settings.accessControlHelp')
+
+        .md-field
+          label.md-switch
+            input(type='checkbox' name='enableBroadcast' value='true' checked=(network.enableBroadcast !== false))
+            span.md-switch__track
+              span.md-switch__thumb
+            span.md-switch__label= t('settings.allowBroadcast')
+          span.md-help= t('settings.broadcastHelp')
+
+        .md-field
+          label.md-field__label(for='mtu')= t('settings.mtu')
+          input#mtu.md-input(type='number' name='mtu' min='1280' max='10000' step='1' required value=(network.mtu || 2800))
+          span.md-help= t('settings.mtuHelp')
+
+        .md-field
+          label.md-field__label(for='multicastLimit')= t('settings.multicastLimit')
+          input#multicastLimit.md-input(type='number' name='multicastLimit' min='1' max='1024' step='1' required value=(network.multicastLimit || 32))
+          span.md-help= t('settings.multicastHelp')
+
+      if errors
+        .md-alert.md-alert--error
+          +icon('warning')
+          ul.md-error-list
+            each err in errors
+              li= err.msg
+
+      .md-form-actions
+        button.md-button.md-button--filled(type='submit')
+          +icon('check')
+          span= t('settings.save')
+        a.md-button.md-button--text(href='/controller/network/' + network.nwid)= t('common.cancel')
+
+  .md-card.md-card--outlined
+    .md-card__header
+      h2.md-card__title= t('settings.rawObject')
+    p.md-muted= t('settings.rawHelp')
+    a.md-button.md-button--outlined(href='/controller/network/' + network.nwid)= t('settings.openDetail')

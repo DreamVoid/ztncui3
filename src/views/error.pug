@@ -1,6 +1,16 @@
 extends controller_layout
 
 block content
-  h1= message
-  h2= error.status
-  pre #{error.stack}
+  - const detail = (typeof error === 'string') ? error : (message || t('error.unexpected'))
+  .md-page
+    .md-card.md-card--error
+      .md-card__header
+        h1= title || t('title.error')
+      p= detail
+      if error && error.stack
+        details.md-details
+          summary= t('error.technical')
+          .md-details__body
+            pre.md-code= error.stack
+      .md-form-actions
+        a.md-button.md-button--outlined(href='/controller')= t('error.back')

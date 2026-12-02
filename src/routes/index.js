@@ -6,9 +6,26 @@
 
 const express = require('express');
 const auth = require('../controllers/auth');
+const i18n = require('../lib/i18n');
 const authenticate = auth.authenticate;
 const restrict = auth.restrict;
 const router = express.Router();
+
+function safeReturnTo(value) {
+  const target = String(value || '/');
+  if (!target.startsWith('/') || target.startsWith('//') || /[\r\n]/.test(target)) {
+    return '/';
+  }
+  return target;
+}
+
+function flashText(req, value) {
+  if (!value) return null;
+  if (typeof value === 'object' && value.key) {
+    return req.t(value.key, value.params);
+  }
+  return value;
+}
 
 /** Redirect logged user to controler page */
 function guest_only(req, res, next) {
@@ -18,6 +35,18 @@ function guest_only(req, res, next) {
     next();
   }
 }
+
+// Persist the preferred UI language and return to the current page.
+router.post('/locale', function(req, res) {
+  const locale = i18n.normalizeLocale(req.body.locale) || i18n.DEFAULT_LOCALE;
+  res.cookie('locale', locale, {
+    maxAge: 365 * 24 * 60 * 60 * 1000,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.SESSION_SECURE === 'true',
+  });
+  res.redirect(safeReturnTo(req.body.returnTo));
+});
 
 /* GET home page. */
 router.get('/', guest_only, function(req, res, next) {
@@ -33,13 +62,15 @@ router.get('/logout', function(req, res) {
 router.get('/login', guest_only, function(req, res) {
   let message = null;
   if (req.session.error) {
-    if (req.session.error !== 'Access denied!') {
-      message = req.session.error;
+    const accessDenied = req.session.error === 'Access denied!'
+      || (req.session.error && req.session.error.key === 'auth.accessDenied');
+    if (!accessDenied) {
+      message = flashText(req, req.session.error);
     }
   } else {
-    message = req.session.success;
+    message = flashText(req, req.session.success);
   }
-  res.render('login', { title: 'Login', message: message });
+  res.render('login', { title: req.t('title.login'), message: message });
 });
 
 router.post('/login', async function(req, res) {
@@ -47,7 +78,7 @@ router.post('/login', async function(req, res) {
     if (user) {
       req.session.regenerate(function() {
         req.session.user = user;
-        req.session.success = 'Authenticated as ' + user.name;
+        req.session.success = { key: 'auth.authenticatedAs', params: { name: user.name } };
         if (user.pass_set) {
           res.redirect(req.query.redirect || '/controller');
         } else {
@@ -55,7 +86,7 @@ router.post('/login', async function(req, res) {
         }
       });
     } else {
-      req.session.error = 'Authentication failed, please check your username and password.'
+      req.session.error = { key: 'auth.failed' };
       res.redirect('/login');
     }
   });

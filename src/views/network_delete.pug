@@ -7,18 +7,25 @@ extends network_layout
 
 block net_content
   if network.deleted
-    .alert.alert-success
-      strong #{network.name} (#{network.nwid}) was deleted
-
+    .md-card.md-card--success
+      h2= t('networkDelete.deleted')
+      p= t('networkDelete.deletedText', { name: network.name, nwid: network.nwid })
+      a.md-button.md-button--outlined(href='/controller/networks')= t('networkDelete.back')
   else
-    .alert.alert-danger
-      strong Warning! Deleting a network cannot be undone
-    form(method='POST' action='')
-      button.btn.btn-danger(type='submit', name='delete') Delete #{network.name} (#{network.nwid})
-      = ' '
-      a.btn.btn-default(href='/controller/networks', name='cancel', role='button') Cancel
+    .md-card.md-card--error
+      .md-card__header
+        h2.md-card__title= t('networkDelete.title')
+      p= t('networkDelete.warning', { name: network.name, nwid: network.nwid })
+      form(method='POST' action='' data-confirm=t('networkDelete.confirm', { name: network.name || network.nwid }))
+        .md-form-actions
+          button.md-button.md-button--danger(type='submit', name='delete')
+            +icon('delete')
+            span= t('networkDelete.button')
+          a.md-button.md-button--text(href='/controller/networks')= t('common.cancel')
 
   if errors
-    ul
-      for err in errors
-        li!= err.msg
+    .md-alert.md-alert--error
+      +icon('warning')
+      ul.md-error-list
+        for err in errors
+          li= err.msg

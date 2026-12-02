@@ -4,59 +4,148 @@
   Licensed under GPLv3 - see LICENSE for details.
 */
 
-const fs = require('fs');
 const ipaddr = require('ip-address');
 const storage = require('node-persist');
 const zt = require('./zt');
-const util = require('util');
+const { validationResult } = require('express-validator');
+const {
+  isValidRelayAddress,
+  normalizeRelayAddress,
+  isIPv4,
+  isIPv6,
+  isIPv4OrIPv6,
+} = require('../lib/validators');
+const {
+  supportsMemberNames,
+  supportsNetworkRelays,
+  formatMemberVersion,
+} = require('../lib/ztVersion');
+const { computePeerDisplay } = require('../lib/peerStatus');
 
-storage.initSync({dir: 'etc/storage'});
+const storageReady = storage.init({ dir: 'etc/storage' }).catch(err => {
+  console.error('Unable to initialize member name storage:', err);
+});
+
+function validationErrors(req) {
+  return validationResult(req).array();
+}
+
+// Object routes use the controller object name as the view name; translate the
+// heading without changing the view lookup key.
+function objectTitle(req, object) {
+  const key = 'title.' + object;
+  const translated = req.t(key);
+  return translated === key ? req.t('title.object', { object: object }) : translated;
+}
+
+function toBool(value) {
+  return value === true || value === 'true' || value === 'on' || value === '1';
+}
+
+async function getLocalMemberName(id) {
+  try {
+    await storageReady;
+    return (await storage.getItem(id)) || '';
+  } catch (err) {
+    return '';
+  }
+}
+
+async function setLocalMemberName(id, name) {
+  try {
+    await storageReady;
+    await storage.setItem(id, name);
+  } catch (err) {
+    console.error('Unable to store member name locally:', err);
+  }
+}
+
+async function removeLocalMemberName(id) {
+  try {
+    await storageReady;
+    await storage.removeItem(id);
+  } catch (err) {
+    console.error('Unable to remove local member name:', err);
+  }
+}
+
+function normalizeMemberList(memberIds) {
+  // ZeroTier 1.12 returned an array of single-key objects.
+  if (Array.isArray(memberIds)) {
+    const map = {};
+    for (const id of memberIds) {
+      const key = Object.keys(id)[0];
+      map[key] = Object.values(id)[0];
+    }
+    return map;
+  }
+  return memberIds || {};
+}
+
+async function getMembers(nwid, peers, ztAddress) {
+  let members = [];
+
+  try {
+    const bulk = await zt.members_bulk(nwid);
+    if (bulk && Array.isArray(bulk.data)) {
+      members = bulk.data;
+    }
+  } catch (err) {
+    // Older controllers do not expose the unstable bulk endpoint.
+  }
+
+  if (members.length === 0) {
+    const memberIds = normalizeMemberList(await zt.members(nwid));
+    members = await Promise.all(
+      Object.keys(memberIds).map(id => zt.member_detail(nwid, id))
+    );
+  }
+
+  for (const member of members) {
+    member.name = member.name || await getLocalMemberName(member.id);
+    member.peer = peers.find(x => x.address === member.id) || null;
+    member.display = computePeerDisplay(member.peer, member.id, ztAddress);
+    if (!member.display.version) {
+      member.display.version = formatMemberVersion(member);
+    }
+  }
+
+  return members;
+}
 
 async function get_network_with_members(nwid) {
-  const [network, peers, members] = await Promise.all([
+  const [network, peers, zt_status] = await Promise.all([
     zt.network_detail(nwid),
     zt.peers(),
-    zt.members(nwid)
-      .then(member_ids => {
-        // Fix weird data returned by ZeroTier 1.12
-        if (Array.isArray(member_ids)) {
-          let obj = {};
-          for (let id of member_ids) {
-            let key = Object.keys(id)[0];
-            let value = Object.values(id)[0];
-            obj[key] = value;
-          }
-          member_ids = obj;
-        }
-
-        return Promise.all(
-          Object.keys(member_ids)
-            .map(id => Promise.all([
-              zt.member_detail(nwid, id),
-              storage.getItem(id)
-            ]))
-        );
-      }).then(results => results.map(([member, name]) => {
-        member.name = name || '';
-        return member;
-      }))
+    zt.get_zt_status(),
   ]);
-  for (const member of members) {
-    member.peer = peers.find(x => x.address === member.address);
-  }
-  return {network, members};
+  const members = await getMembers(nwid, peers, zt_status.address);
+  return {
+    network: network,
+    members: members,
+    zt_address: zt_status.address,
+    zt_status: zt_status,
+  };
 }
 
 async function get_network_member(nwid, memberid) {
-  const [network, member, peer, name] = await Promise.all([
+  const [network, member, peer, zt_status] = await Promise.all([
     zt.network_detail(nwid),
     zt.member_detail(nwid, memberid),
     zt.peer(memberid),
-    storage.getItem(memberid)
+    zt.get_zt_status(),
   ]);
-  member.name = name || '';
+  member.name = member.name || await getLocalMemberName(memberid);
   member.peer = peer;
-  return {network, member};
+  member.display = computePeerDisplay(peer, memberid, zt_status.address);
+  if (!member.display.version) {
+    member.display.version = formatMemberVersion(member);
+  }
+  return {
+    network: network,
+    member: member,
+    zt_status: zt_status,
+  };
 }
 
 // ZT network controller home page
@@ -67,11 +156,24 @@ exports.index = async function(req, res) {
     }
 
   try {
-    const zt_status = await zt.get_zt_status();
-    res.render('index', {title: 'ztncui', navigate: navigate, zt_status});
+    const [zt_status, controller_status, networks] = await Promise.all([
+      zt.get_zt_status(),
+      zt.get_controller_status().catch(err => ({ error: err.message })),
+      zt.network_list().catch(() => null),
+    ]);
+    res.render('index', {
+      title: 'ztncui',
+      navigate: navigate,
+      zt_status: zt_status,
+      controller_status: controller_status,
+      network_count: networks ? networks.length : null,
+    });
   } catch (err) {
-    res.render('index', {title: 'ztncui',
-                      navigate: navigate, error: 'ERROR getting ZT status: ' + err});
+    res.render('index', {
+      title: 'ztncui',
+      navigate: navigate,
+      error: req.t('home.statusError', { error: err }),
+    });
   }
 };
 
@@ -83,10 +185,34 @@ exports.network_list = async function(req, res) {
     }
 
   try {
-    networks = await zt.network_list();
-    res.render('networks', {title: 'Networks on this controller', navigate: navigate, networks: networks});
+    let networks = null;
+    try {
+      const meta = await zt.network_list_meta();
+      if (meta && Array.isArray(meta.data)) {
+        networks = meta.data.map(network => ({
+          nwid: network.nwid,
+          name: network.name,
+          memberCount: network.meta ? network.meta.totalMemberCount : null,
+          authorizedCount: network.meta ? network.meta.authorizedMemberCount : null,
+        }));
+      }
+    } catch (err) {
+      // Older controllers do not expose the unstable network list.
+    }
+    if (!networks) {
+      networks = await zt.network_list();
+    }
+    res.render('networks', {
+      title: req.t('title.networks'),
+      navigate: navigate,
+      networks: networks,
+    });
   } catch (err) {
-    res.render('networks', {title: 'Networks on this controller', navigate: navigate, error: 'Error retrieving list of networks on this controller: ' + err});
+    res.render('networks', {
+      title: req.t('title.networks'),
+      navigate: navigate,
+      error: req.t('networks.fetchError', { error: err }),
+    });
   }
 };
 
@@ -95,20 +221,27 @@ exports.network_detail = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: '/controller/networks'
+      whence: '/controller/networks',
+      section: 'members'
     }
 
   try {
-    const [
-      {network, members},
-      zt_address
-    ] = await Promise.all([
-      get_network_with_members(req.params.nwid),
-      zt.get_zt_address()
-    ]);
-    res.render('network_detail', {title: 'Network ' + network.name, navigate: navigate, network: network, members: members, zt_address: zt_address});
+    const { network, members, zt_address, zt_status } =
+      await get_network_with_members(req.params.nwid);
+    res.render('network_detail', {
+      title: req.t('title.networkDetail', { name: network.name || network.nwid }),
+      navigate: navigate,
+      network: network,
+      members: members,
+      zt_address: zt_address,
+      zt_status: zt_status,
+    });
   } catch (err) {
-    res.render('network_detail', {title: 'Detail for network', navigate: navigate, error: 'Error resolving detail for network ' + req.params.nwid + ': ' + err});
+    res.render('network_detail', {
+      title: req.t('title.networkDetailFallback'),
+      navigate: navigate,
+      error: req.t('error.resolveNetworkDetail', { nwid: req.params.nwid, error: err }),
+    });
   }
 };
 
@@ -119,7 +252,7 @@ exports.network_create_get = function(req, res) {
       active: 'add_network',
     }
 
-  res.render('network_create', {title: 'Create network', navigate: navigate});
+  res.render('network_create', {title: req.t('title.createNetwork'), navigate: navigate});
 };
 
 // Handle Network create on POST
@@ -129,24 +262,23 @@ exports.network_create_post = async function(req, res) {
       active: 'add_network',
     }
 
-  req.checkBody('name', 'Network name required').notEmpty();
+  const errors = validationErrors(req);
+  const name = { name: req.body.name };
 
-  req.sanitize('name').escape();
-  req.sanitize('name').trim();
-
-  const errors = req.validationErrors();
-
-  let name = { name: req.body.name };
-
-  if (errors) {
-    res.render('network_create', {title: 'Create Network', navigate: navigate, name: name, errors: errors});
+  if (errors.length > 0) {
+    res.render('network_create', {title: req.t('title.createNetwork'), navigate: navigate, name: name, errors: errors});
     return;
   } else {
     try {
       const network = await zt.network_create(name);
       res.redirect('/controller/network/' + network.nwid);
     } catch (err) {
-      res.render('network_detail', {title: 'Create Network - error', navigate: navigate, error: 'Error creating network ' + name.name});
+      res.render('network_create', {
+        title: req.t('title.createNetworkError'),
+        navigate: navigate,
+        name: name,
+        error: req.t('networkCreate.error', { name: name.name }),
+      });
     }
   }
 };
@@ -161,10 +293,10 @@ exports.network_delete_get = async function(req, res) {
 
   try {
     const network = await zt.network_detail(req.params.nwid);
-    res.render('network_delete', {title: 'Delete network', navigate: navigate,
+    res.render('network_delete', {title: req.t('title.deleteNetwork'), navigate: navigate,
                                     nwid: req.params.nwid, network: network});
   } catch (err) {
-    res.render('network_delete', {title: 'Delete network', navigate: navigate, error: 'Error resolving network ' + req.params.nwid + ': ' + err});
+    res.render('network_delete', {title: req.t('title.deleteNetwork'), navigate: navigate, error: req.t('networkDelete.errorResolve', { nwid: req.params.nwid, error: err })});
   }
 };
 
@@ -178,34 +310,51 @@ exports.network_delete_post = async function(req, res) {
 
   try {
     const network = await zt.network_delete(req.params.nwid);
-    res.render('network_delete', {title: 'Delete network', navigate: navigate, network: network});
+    res.render('network_delete', {title: req.t('title.deleteNetwork'), navigate: navigate, network: network});
   } catch (err) {
-    res.render('network_delete', {title: 'Delete network', navigate: navigate, error: 'Error deleting network ' + req.params.nwid + ': ' + err});
+    res.render('network_delete', {title: req.t('title.deleteNetwork'), navigate: navigate, error: req.t('networkDelete.errorDelete', { nwid: req.params.nwid, error: err })});
   }
 };
 
 // Network object GET
 exports.network_object = async function(req, res) {
+  const sectionMap =
+    {
+      ipAssignmentPools: 'pools',
+      v4AssignMode: 'v4',
+      v6AssignMode: 'v6'
+    };
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: sectionMap[req.params.object] || req.params.object
     }
 
   try {
-    const network = await zt.network_detail(req.params.nwid);
+    const [network, zt_status] = await Promise.all([
+      zt.network_detail(req.params.nwid),
+      zt.get_zt_status().catch(() => null),
+    ]);
     navigate.whence = '/controller/network/' + network.nwid;
-    res.render(req.params.object, {title: req.params.object, navigate: navigate, network: network}, function(err, html) {
+    const view_model = {
+      title: objectTitle(req, req.params.object),
+      navigate: navigate,
+      network: network,
+      zt_status: zt_status,
+      supports_relays: zt_status ? supportsNetworkRelays(zt_status.version) : false,
+    };
+    res.render(req.params.object, view_model, function(err, html) {
       if (err) {
         if (err.message.indexOf('Failed to lookup view') !== -1 ) {
-          return res.render('not_implemented', {title: req.params.object, navigate: navigate, network: network});
+          return res.render('not_implemented', view_model);
         }
         throw err;
       }
       res.send(html);
     });
   } catch (err) {
-    res.render(req.params.object, {title: req.params.object, navigate: navigate, error: 'Error resolving detail for network ' + req.params.nwid + ': ' + err});
+    res.render(req.params.object, {title: objectTitle(req, req.params.object), navigate: navigate, error: req.t('error.resolveNetworkDetail', { nwid: req.params.nwid, error: err })});
   }
 }
 
@@ -217,21 +366,16 @@ exports.name = async function(req, res) {
       whence: '/controller/networks'
     }
 
-  req.checkBody('name', 'Network name required').notEmpty();
-  req.sanitize('name').escape();
-  req.sanitize('name').trim();
+  const errors = validationErrors(req);
+  const name = { name: req.body.name };
 
-  const errors = req.validationErrors();
-
-  let name = { name: req.body.name };
-
-  if (errors) {
-    console.error("network name validation errors", errors);
+  if (errors.length > 0) {
+    console.error('network name validation errors', errors.map(err => err.msg));
   } else {
     try {
-      const network = await zt.network_object(req.params.nwid, name);
-    } catch ( err) {
-      console.error("Error renaming network " + req.params.nwid, err);
+      await zt.network_object(req.params.nwid, name);
+    } catch (err) {
+      console.error('Error renaming network ' + req.params.nwid, err);
     }
   }
   res.redirect('/controller/network/' + req.params.nwid);
@@ -242,19 +386,11 @@ exports.ipAssignmentPools = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'pools'
     }
 
-  req.checkBody('ipRangeStart', 'IP range start required').notEmpty();
-  req.checkBody('ipRangeStart', 'IP range start needs a valid IPv4 or IPv6 address').isIP();
-  req.sanitize('ipRangeStart').escape();
-  req.sanitize('ipRangeStart').trim();
-  req.checkBody('ipRangeEnd', 'IP range end required').notEmpty();
-  req.checkBody('ipRangeEnd', 'IP range end needs a valid IPv4 or IPv6 address').isIP();
-  req.sanitize('ipRangEnd').escape();
-  req.sanitize('ipRangEnd').trim();
-
-  const errors = req.validationErrors();
+  const errors = validationErrors(req);
 
   const ipAssignmentPool =
     {
@@ -262,28 +398,23 @@ exports.ipAssignmentPools = async function(req, res) {
       ipRangeEnd: req.body.ipRangeEnd
     };
 
-  if (errors) {
+  if (errors.length > 0) {
     try {
       const network = await zt.network_detail(req.params.nwid);
       navigate.whence = '/controller/network/' + network.nwid;
-      res.render('ipAssignmentPools', {title: 'ipAssignmentPools', navigate: navigate, ipAssignmentPool: ipAssignmentPool, network: network, errors: errors});
+      res.render('ipAssignmentPools', {title: req.t('title.ipAssignmentPools'), navigate: navigate, ipAssignmentPool: ipAssignmentPool, network: network, errors: errors});
     } catch (err) {
-      res.render('ipAssignmentPools', {title: 'ipAssignmentPools', navigate: navigate, error: 'Error resolving network detail for network ' + req.params.nwid + ': ' + err});
+      res.render('ipAssignmentPools', {title: req.t('title.ipAssignmentPools'), navigate: navigate, error: req.t('pools.errorResolve', { nwid: req.params.nwid, error: err })});
     }
   } else {
     try {
       const network = await zt.ipAssignmentPools(req.params.nwid, ipAssignmentPool, 'add');
       navigate.whence = '/controller/network/' + network.nwid;
-      res.render('ipAssignmentPools', {title: 'ipAssignmentPools', navigate: navigate, ipAssignmentPool: ipAssignmentPool, network: network});
+      res.render('ipAssignmentPools', {title: req.t('title.ipAssignmentPools'), navigate: navigate, ipAssignmentPool: ipAssignmentPool, network: network});
     } catch (err) {
-      res.render('ipAssignmentPools', {title: 'ipAssignmentPools', navigate: navigate, error: 'Error applying IP Assignment Pools for network ' + req.params.nwid + ': ' + err});
+      res.render('ipAssignmentPools', {title: req.t('title.ipAssignmentPools'), navigate: navigate, error: req.t('pools.errorApply', { nwid: req.params.nwid, error: err })});
     }
   }
-}
-
-isValidPrefix = function(str, max) {
-  const num = Math.floor(Number(str));
-  return String(num) == str && num >= 0 && num <= max;
 }
 
 // routes POST
@@ -291,62 +422,35 @@ exports.routes = async function (req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'routes'
     }
 
-  req.checkBody('target', 'Target network is required').notEmpty();
-  req.sanitize('target').trim();
-  req.checkBody('target', 'Target network must be valid CIDR format')
-    .custom(value => {
-      const parts = value.split('/');
-      const ipv4 = new ipaddr.Address4(parts[0]);
-      const ipv6 = new ipaddr.Address6(parts[0]);
-      let isValidIPv4orIPv6 = false;
-      let prefixMax = 32;
-      if (ipv4.isValid()) {
-        isValidIPv4orIPv6 = true;
-      } else {
-      }
-      if (ipv6.isValid()) {
-        isValidIPv4orIPv6 = true;
-        prefixMax = 128;
-      } else {
-      }
-      return isValidIPv4orIPv6 && isValidPrefix(parts[1], prefixMax);
-    });
-  req.checkBody('via', 'Gateway must be a valid IPv4 or IPv6 address').optional({ checkFalsy: true }).isIP();
-  req.sanitize('via').escape();
-  req.sanitize('via').trim();
-  if (! req.body.via) {
-    req.body.via = null;
-  }
-
-  const errors = req.validationErrors();
+  const errors = validationErrors(req);
 
   const route =
     {
       target: req.body.target,
-      via: req.body.via
+      via: req.body.via || null
     };
 
-  if (errors) {
+  if (errors.length > 0) {
     try {
       const network = await zt.network_detail(req.params.nwid);
       navigate.whence = '/controller/network/' + network.nwid;
-      res.render('routes', {title: 'routes', navigate: navigate, route: route, network: network, errors: errors});
+      res.render('routes', {title: req.t('title.routes'), navigate: navigate, route: route, network: network, errors: errors});
     } catch (err) {
-      res.render('routes', {title: 'routes', navigate: navigate, error: 'Error resolving network detail'});
+      res.render('routes', {title: req.t('title.routes'), navigate: navigate, error: req.t('routes.errorResolve')});
     }
   } else {
     try {
       const network = await zt.routes(req.params.nwid, route, 'add');
       navigate.whence = '/controller/network/' + network.nwid;
-      res.render('routes', {title: 'routes', navigate: navigate, route: route, network: network});
+      res.render('routes', {title: req.t('title.routes'), navigate: navigate, route: route, network: network});
     } catch (err) {
-      res.render('routes', {title: 'routes', navigate: navigate, error: 'Error adding route for network ' + req.params.nwid + ': ' + err});
+      res.render('routes', {title: req.t('title.routes'), navigate: navigate, error: req.t('routes.errorAdd', { nwid: req.params.nwid, error: err })});
     }
   }
-
 }
 
 // route_delete GET
@@ -354,7 +458,8 @@ exports.route_delete = async function (req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'routes'
     }
 
   const route =
@@ -367,9 +472,9 @@ exports.route_delete = async function (req, res) {
   try {
     const network = await zt.routes(req.params.nwid, route, 'delete');
     navigate.whence = '/controller/network/' + network.nwid;
-    res.render('routes', {title: 'routes', navigate: navigate, route: route, network: network});
+    res.render('routes', {title: req.t('title.routes'), navigate: navigate, route: route, network: network});
   } catch (err) {
-    res.render('routes', {title: 'routes', navigate: navigate, error: 'Error deleting route for network ' + req.params.nwid + ': ' + err});
+    res.render('routes', {title: req.t('title.routes'), navigate: navigate, error: req.t('routes.errorDelete', { nwid: req.params.nwid, error: err })});
   }
 }
 
@@ -378,7 +483,8 @@ exports.ipAssignmentPool_delete = async function (req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'pools'
     }
 
   const ipAssignmentPool =
@@ -391,31 +497,85 @@ exports.ipAssignmentPool_delete = async function (req, res) {
   try {
     const network = await zt.ipAssignmentPools(req.params.nwid, ipAssignmentPool, 'delete');
     navigate.whence = '/controller/network/' + network.nwid;
-    res.render('ipAssignmentPools', {title: 'ipAssignmentPools', navigate: navigate, ipAssignmentPool: ipAssignmentPool, network: network});
+    res.render('ipAssignmentPools', {title: req.t('title.ipAssignmentPools'), navigate: navigate, ipAssignmentPool: ipAssignmentPool, network: network});
   } catch (err) {
-    res.render('ipAssignmentPools', {title: 'ipAssignmentPools', navigate: navigate, error: 'Error deleting IP Assignment Pool for network ' + req.params.nwid + ': ' + err});
+    res.render('ipAssignmentPools', {title: req.t('title.ipAssignmentPools'), navigate: navigate, error: req.t('pools.errorDelete', { nwid: req.params.nwid, error: err })});
   }
 }
 
-// private POST
+// private POST (compatibility with the old access control page)
 exports.private = async function (req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'settings'
     }
 
-  const private =
+  const update =
     {
-      private: req.body.private
+      private: toBool(req.body.private)
     };
 
   try {
-    const network = await zt.network_object(req.params.nwid, private);
-    navigate.whence = '/controller/network/' + network.nwid;
-    res.render('private', {title: 'private', navigate: navigate, network: network});
+    await zt.network_object(req.params.nwid, update);
+    res.redirect('/controller/network/' + req.params.nwid + '/settings');
   } catch (err) {
-    res.render('private', {title: 'private', navigate: navigate, error: 'Error applying private for network ' + req.params.nwid + ': ' + err});
+    res.render('private', {title: req.t('title.private'), navigate: navigate, error: req.t('private.error', { nwid: req.params.nwid, error: err })});
+  }
+}
+
+// Network basics settings POST
+exports.settings = async function (req, res) {
+  const navigate =
+    {
+      active: 'networks',
+      whence: '',
+      section: 'settings'
+    }
+
+  const errors = [];
+  const name = String(req.body.name || '').trim();
+  if (!name) errors.push({ msg: req.t('validation.networkNameRequired') });
+  if (name.length > 255) errors.push({ msg: req.t('validation.networkNameMax') });
+
+  const mtu = Number(req.body.mtu);
+  if (!Number.isInteger(mtu) || mtu < 1280 || mtu > 10000) {
+    errors.push({ msg: req.t('validation.mtuRange') });
+  }
+
+  const multicastLimit = Number(req.body.multicastLimit);
+  if (!Number.isInteger(multicastLimit) || multicastLimit < 1 || multicastLimit > 1024) {
+    errors.push({ msg: req.t('validation.multicastRange') });
+  }
+
+  const update =
+    {
+      name: name,
+      private: toBool(req.body.private),
+      enableBroadcast: toBool(req.body.enableBroadcast),
+      mtu: mtu,
+      multicastLimit: multicastLimit
+    };
+
+  if (errors.length > 0) {
+    try {
+      const network = await zt.network_detail(req.params.nwid);
+      Object.assign(network, update);
+      navigate.whence = '/controller/network/' + network.nwid;
+      res.render('settings', {title: req.t('title.settings'), navigate: navigate, network: network, errors: errors});
+    } catch (err) {
+      res.render('settings', {title: req.t('title.settings'), navigate: navigate, error: req.t('settings.errorResolve', { nwid: req.params.nwid, error: err })});
+    }
+    return;
+  }
+
+  try {
+    const network = await zt.network_object(req.params.nwid, update);
+    navigate.whence = '/controller/network/' + network.nwid;
+    res.render('settings', {title: req.t('title.settings'), navigate: navigate, network: network, message: req.t('settings.saved')});
+  } catch (err) {
+    res.render('settings', {title: req.t('title.settings'), navigate: navigate, error: req.t('settings.errorSave', { nwid: req.params.nwid, error: err })});
   }
 }
 
@@ -424,20 +584,21 @@ exports.v4AssignMode = async function (req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'v4'
     }
 
   const v4AssignMode =
     {
-      v4AssignMode: { zt: req.body.zt }
+      v4AssignMode: { zt: toBool(req.body.zt) }
     };
 
   try {
     const network = await zt.network_object(req.params.nwid, v4AssignMode);
     navigate.whence = '/controller/network/' + network.nwid;
-    res.render('v4AssignMode', {title: 'v4AssignMode', navigate: navigate, network: network});
+    res.render('v4AssignMode', {title: req.t('title.v4AssignMode'), navigate: navigate, network: network});
   } catch (err) {
-    res.render('v4AssignMode', {title: 'v4AssignMode', navigate: navigate, error: 'Error applying v4AssignMode for network ' + req.params.nwid + ': ' + err});
+    res.render('v4AssignMode', {title: req.t('title.v4AssignMode'), navigate: navigate, error: req.t('v4.error', { nwid: req.params.nwid, error: err })});
   }
 }
 
@@ -446,25 +607,26 @@ exports.v6AssignMode = async function (req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'v6'
     }
 
   const v6AssignMode =
     {
       v6AssignMode:
         {
-          '6plane': req.body['6plane'],
-          'rfc4193': req.body.rfc4193,
-          'zt': req.body.zt
+          '6plane': toBool(req.body['6plane']),
+          'rfc4193': toBool(req.body.rfc4193),
+          'zt': toBool(req.body.zt)
         }
     };
 
   try {
     const network = await zt.network_object(req.params.nwid, v6AssignMode);
     navigate.whence = '/controller/network/' + network.nwid;
-    res.render('v6AssignMode', {title: 'v6AssignMode', navigate: navigate, network: network});
+    res.render('v6AssignMode', {title: req.t('title.v6AssignMode'), navigate: navigate, network: network});
   } catch (err) {
-    res.render('v6AssignMode', {title: 'v6AssignMode', navigate: navigate, error: 'Error applying v6AssignMode for network ' + req.params.nwid + ': ' + err});
+    res.render('v6AssignMode', {title: req.t('title.v6AssignMode'), navigate: navigate, error: req.t('v6.error', { nwid: req.params.nwid, error: err })});
   }
 }
 
@@ -472,28 +634,183 @@ exports.v6AssignMode = async function (req, res) {
 exports.dns = async function (req, res) {
   const navigate = {
     active: 'networks',
-    whence: ''
+    whence: '',
+    section: 'dns'
   };
 
   const dns = {
     dns: {
       domain: req.body.domain,
-      servers: req.body.servers
+      servers: String(req.body.servers || '')
         .split('\n')
         .map(x => x.trim())
-        .filter(ip =>
-          new ipaddr.Address4(ip).isValid() ||
-          new ipaddr.Address6(ip).isValid()
-        )
+        .filter(ip => ip && isIPv4OrIPv6(ip))
     }
   };
 
   try {
     const network = await zt.network_object(req.params.nwid, dns);
     navigate.whence = '/controller/network/' + network.nwid;
-    res.render('dns', {title: 'dns', navigate: navigate, network: network});
+    res.render('dns', {title: req.t('title.dns'), navigate: navigate, network: network});
   } catch (err) {
-    res.render('dns', {title: 'dns', navigate: navigate, error: 'Error updating dns for network ' + req.params.nwid + ': ' + err});
+    res.render('dns', {title: req.t('title.dns'), navigate: navigate, error: req.t('dns.errorUpdate', { nwid: req.params.nwid, error: err })});
+  }
+}
+
+// Render the relays page with peer information for each relay.
+async function renderRelays(req, res, nwid, navigate, extra) {
+  const [network, zt_status, peers] = await Promise.all([
+    zt.network_detail(nwid),
+    zt.get_zt_status().catch(() => null),
+    zt.peers(),
+  ]);
+
+  const relays = (Array.isArray(network.relays) ? network.relays : []).map(address => {
+    const relayAddress = normalizeRelayAddress(address);
+    const peer = peers.find(item => item.address === relayAddress) || null;
+    return {
+      address: relayAddress,
+      peer: peer,
+      display: peer ? computePeerDisplay(peer, relayAddress, '') : {
+        state: 'UNKNOWN',
+        labelKey: 'peer.notLocalPeer',
+        latencyMs: null,
+        version: '',
+        role: '',
+        bonded: false,
+      },
+    };
+  });
+
+  navigate.whence = '/controller/network/' + network.nwid;
+  res.render('relays', Object.assign({
+    title: req.t('title.relays'),
+    navigate: navigate,
+    network: network,
+    relays: relays,
+    zt_status: zt_status,
+    supports_relays: zt_status ? supportsNetworkRelays(zt_status.version) : false,
+  }, extra || {}));
+}
+
+// GET request for the relays page
+exports.relays_get = async function (req, res) {
+  const navigate =
+    {
+      active: 'networks',
+      whence: '',
+      section: 'relays'
+    }
+
+  try {
+    await renderRelays(req, res, req.params.nwid, navigate, {});
+  } catch (err) {
+    res.render('error', {
+      title: req.t('title.error'),
+      navigate: navigate,
+      message: req.t('relays.errorResolve', { nwid: req.params.nwid, error: err.message }),
+      error: {},
+    });
+  }
+}
+
+// Add a network-specific relay
+exports.relays = async function (req, res) {
+  const navigate =
+    {
+      active: 'networks',
+      whence: '',
+      section: 'relays'
+    }
+
+  const relay = normalizeRelayAddress(req.body.relay);
+  const action = req.body.action === 'delete' ? 'delete' : 'add';
+
+  try {
+    const zt_status = await zt.get_zt_status();
+    if (!supportsNetworkRelays(zt_status.version)) {
+      return await renderRelays(req, res, req.params.nwid, navigate, {
+        relay_error: req.t('relays.errorVersion', { version: zt_status.version }),
+      });
+    }
+    if (!isValidRelayAddress(relay)) {
+      return await renderRelays(req, res, req.params.nwid, navigate, {
+        relay_error: req.t('relays.errorAddress'),
+      });
+    }
+
+    const network = await zt.network_detail(req.params.nwid);
+    let relays = (Array.isArray(network.relays) ? network.relays : [])
+      .map(normalizeRelayAddress);
+
+    if (action === 'add') {
+      if (!relays.includes(relay)) relays.push(relay);
+    } else {
+      relays = relays.filter(address => address !== relay);
+    }
+
+    await zt.set_network_relays(req.params.nwid, relays);
+    res.redirect('/controller/network/' + req.params.nwid + '/relays');
+  } catch (err) {
+    try {
+      await renderRelays(req, res, req.params.nwid, navigate, {
+        relay_error: req.t('relays.errorUpdate', { nwid: req.params.nwid, error: err.message }),
+      });
+    } catch (innerErr) {
+      res.render('error', {
+        title: req.t('title.error'),
+        navigate: navigate,
+        message: req.t('relays.errorUpdateShort', { error: err.message }),
+        error: {},
+      });
+    }
+  }
+}
+
+// Delete a network-specific relay
+exports.relays_delete = async function (req, res) {
+  const navigate =
+    {
+      active: 'networks',
+      whence: '',
+      section: 'relays'
+    }
+
+  const relay = normalizeRelayAddress(req.params.relay);
+
+  try {
+    const zt_status = await zt.get_zt_status();
+    if (!supportsNetworkRelays(zt_status.version)) {
+      return await renderRelays(req, res, req.params.nwid, navigate, {
+        relay_error: req.t('relays.requires'),
+      });
+    }
+    if (!isValidRelayAddress(relay)) {
+      return await renderRelays(req, res, req.params.nwid, navigate, {
+        relay_error: req.t('relays.errorInvalid'),
+      });
+    }
+
+    const network = await zt.network_detail(req.params.nwid);
+    const relays = (Array.isArray(network.relays) ? network.relays : [])
+      .map(normalizeRelayAddress)
+      .filter(address => address !== relay);
+
+    await zt.set_network_relays(req.params.nwid, relays);
+    res.redirect('/controller/network/' + req.params.nwid + '/relays');
+  } catch (err) {
+    try {
+      await renderRelays(req, res, req.params.nwid, navigate, {
+        relay_error: req.t('relays.errorDelete', { nwid: req.params.nwid, error: err.message }),
+      });
+    } catch (innerErr) {
+      res.render('error', {
+        title: req.t('title.error'),
+        navigate: navigate,
+        message: req.t('relays.errorDeleteShort', { error: err.message }),
+        error: {},
+      });
+    }
   }
 }
 
@@ -502,16 +819,17 @@ exports.member_detail = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'members'
     }
 
   try {
-    const {network, member} = await get_network_member(req.params.nwid, req.params.id);
+    const {network, member, zt_status} = await get_network_member(req.params.nwid, req.params.id);
     navigate.whence = '/controller/network/' + network.nwid + '#members';
-    res.render('member_detail', {title: 'Network member detail', navigate: navigate, network: network, member: member});
+    res.render('member_detail', {title: req.t('title.memberDetail'), navigate: navigate, network: network, member: member, zt_status: zt_status});
   } catch (err) {
     console.error(err);
-    res.render('error', {title: req.params.object, navigate: navigate, error: 'Error resolving detail for member ' + req.params.id + ' of network ' + req.params.nwid + ': ' + err});
+    res.render('error', {title: req.t('title.error'), navigate: navigate, error: req.t('error.resolveMember', { id: req.params.id, nwid: req.params.nwid, error: err })});
   }
 };
 
@@ -520,23 +838,25 @@ exports.member_object = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'members'
     }
 
   try {
     const {network, member} = await get_network_member(req.params.nwid, req.params.id);
     navigate.whence = '/controller/network/' + network.nwid + '#members';
-    res.render(req.params.object, {title: req.params.object, navigate: navigate, network: network, member: member}, function(err, html) {
+    const title = objectTitle(req, req.params.object);
+    res.render(req.params.object, {title: title, navigate: navigate, network: network, member: member}, function(err, html) {
       if (err) {
         if (err.message.indexOf('Failed to lookup view') !== -1 ) {
-          return res.render('not_implemented', {title: req.params.object, navigate: navigate, network: network, member: member});
+          return res.render('not_implemented', {title: title, navigate: navigate, network: network, member: member});
         }
         throw err;
       }
       res.send(html);
     });
   } catch (err) {
-    res.render(req.params.object, {title: req.params.object, navigate: navigate, error: 'Error resolving detail for member ' + req.params.id + ' of network ' + req.params.nwid + ': ' + err});
+    res.render(req.params.object, {title: objectTitle(req, req.params.object), navigate: navigate, error: req.t('error.resolveMember', { id: req.params.id, nwid: req.params.nwid, error: err })});
   }
 }
 
@@ -545,14 +865,15 @@ exports.easy_get = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: '/controller/network/' + req.params.nwid
+      whence: '/controller/network/' + req.params.nwid,
+      section: 'easy'
     }
 
   try {
     const network = await zt.network_detail(req.params.nwid);
-    res.render('network_easy', {title: 'Easy setup of network', navigate: navigate, network: network});
+    res.render('network_easy', {title: req.t('title.easy'), navigate: navigate, network: network});
   } catch (err) {
-    res.render('network_easy', {title: 'Easy setup of network', navigate: navigate, error: 'Error resolving detail for network ' + req.params.nwid + ': ' + err});
+    res.render('network_easy', {title: req.t('title.easy'), navigate: navigate, error: req.t('easy.errorResolve', { nwid: req.params.nwid, error: err })});
   }
 }
 
@@ -561,31 +882,11 @@ exports.easy_post = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: '/controller/networks'
+      whence: '/controller/networks',
+      section: 'easy'
     }
 
-  req.checkBody('networkCIDR', 'Network address is required').notEmpty();
-  req.sanitize('networkCIDR').trim();
-  req.checkBody('networkCIDR', 'Network address must be in CIDR notation')
-    .custom(value => {
-      const parts = value.split('/');
-      const ipv4 = new ipaddr.Address4(parts[0]);
-      return ipv4.isValid() && isValidPrefix(parts[1], 32);
-    });
-  req.checkBody('poolStart', 'Start of IP assignment pool is required')
-    .notEmpty();
-  req.checkBody('poolStart', 'Start of IP assignment pool must be valid IPv4 address')
-    .isIP(4);
-  req.sanitize('poolStart').escape();
-  req.sanitize('poolStart').trim();
-  req.checkBody('poolEnd', 'End of IP assignment pool is required')
-    .notEmpty();
-  req.checkBody('poolEnd', 'End of IP assignment pool must be valid IPv4 address')
-    .isIP(4);
-  req.sanitize('poolEnd').escape();
-  req.sanitize('poolEnd').trim();
-
-  const errors = req.validationErrors();
+  const errors = validationErrors(req);
 
   const ipAssignmentPools =
     [{
@@ -604,98 +905,65 @@ exports.easy_post = async function(req, res) {
       zt: true
     };
 
-  if (errors) {
-    network =
+  if (errors.length > 0) {
+    const previewNetwork =
       {
         ipAssignmentPools: ipAssignmentPools,
         routes: routes,
         v4AssignMode: v4AssignMode
       };
 
-    res.render('network_easy', {title: 'Easy setup of network', navigate: navigate, network: network, errors: errors});
+    res.render('network_easy', {title: req.t('title.easy'), navigate: navigate, network: previewNetwork, errors: errors});
   } else {
     try {
       const network = await zt.network_easy_setup(req.params.nwid,
                                                   routes,
                                                   ipAssignmentPools,
                                                   v4AssignMode);
-      res.render('network_easy', {title: 'Easy setup of network', navigate: navigate, network: network, message: 'Network setup succeeded'});
+      res.render('network_easy', {title: req.t('title.easy'), navigate: navigate, network: network, message: req.t('easy.success')});
     } catch (err) {
-      res.render('network_easy', {title: 'Easy setup of network', navigate: navigate, error: 'Error resolving detail for network ' + req.params.nwid + ': ' + err});
+      res.render('network_easy', {title: req.t('title.easy'), navigate: navigate, error: req.t('easy.errorResolve', { nwid: req.params.nwid, error: err })});
     }
   }
 }
 
 // Easy members auth POST
 exports.members = async function(req, res) {
-  const navigate =
-    {
-      active: 'networks',
-      whence: '/controller/networks'
-    }
+  if (req.method !== 'POST') {
+    return res.redirect('/controller/network/' + req.params.nwid + '#members');
+  }
 
-  let errors = null;
+  const memberId = String(req.body.id || '').trim();
+  if (!memberId) {
+    return res.status(400).json({ error: req.t('error.memberIdRequired') });
+  }
 
-  if (req.method === 'POST') {
-
-    req.checkBody('id', 'Member ID is required').notEmpty();
-    req.sanitize('id').trim();
-    req.sanitize('id').escape();
-
-    if (req.body.auth) {
-      req.checkBody('auth', 'Authorization state must be boolean').isBoolean();
-      req.sanitize('auth').trim();
-      req.sanitize('auth').escape();
-
-      errors = req.validationErrors();
-
-      if (!errors) {
-        const auth =
-          {
-            authorized: req.body.auth
-          };
-
+  try {
+    if (req.body.auth !== undefined) {
+      await zt.member_object(req.params.nwid, memberId, {
+        authorized: req.body.auth === 'true' || req.body.auth === true,
+      });
+    } else if (req.body.activeBridge !== undefined) {
+      await zt.member_object(req.params.nwid, memberId, {
+        activeBridge: req.body.activeBridge === 'true' || req.body.activeBridge === true,
+      });
+    } else if (req.body.name !== undefined) {
+      const name = String(req.body.name).trim().slice(0, 255);
+      const zt_status = await zt.get_zt_status();
+      if (supportsMemberNames(zt_status.version)) {
         try {
-          const mem = await zt.member_object(req.params.nwid, req.body.id, auth);
+          await zt.member_object(req.params.nwid, memberId, { name: name });
         } catch (err) {
-          throw err;
+          await setLocalMemberName(memberId, name);
         }
-      }
-    } else if (req.body.activeBridge) {
-      req.checkBody('activeBridge', 'activeBridge state must be boolean').isBoolean();
-      req.sanitize('activeBridge').trim();
-      req.sanitize('activeBridge').escape();
-
-      errors = req.validationErrors();
-
-      if (!errors) {
-        const activeBridge =
-          {
-            activeBridge: req.body.activeBridge
-          };
-
-        try {
-          const mem = await zt.member_object(req.params.nwid, req.body.id, activeBridge);
-        } catch (err) {
-          throw err;
-        }
-      }
-    } else if (req.body.name) {
-      req.sanitize('name').trim();
-      req.sanitize('name').escape();
-
-      errors = req.validationErrors();
-
-      if (!errors) {
-        try {
-          const ret = await storage.setItem(req.body.id, req.body.name);
-        } catch (err) {
-          throw err;
-        }
+      } else {
+        await setLocalMemberName(memberId, name);
       }
     }
-  } else { // GET
-    res.redirect("/controller/network/" + req.params.nwid + "#members");
+    res.sendStatus(204);
+  } catch (err) {
+    console.error('Error updating member ' + memberId, err);
+    res.status(500).json({ error: req.t('error.memberUpdate', { error: err.message }) });
   }
 }
 
@@ -704,59 +972,61 @@ exports.member_delete = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'members'
     }
 
   try {
     const network = await zt.network_detail(req.params.nwid);
     let member = null;
-    let name = null;
     if (req.method === 'POST') {
       member = await zt.member_delete(req.params.nwid, req.params.id);
       if (member.deleted) {
-        name = await storage.removeItem(member.id);
+        await removeLocalMemberName(member.id);
       }
     } else {
       member = await zt.member_detail(req.params.nwid, req.params.id);
-      name = await storage.getItem(member.id);
     }
-    member.name = name || '';
+    member.name = member.name || await getLocalMemberName(member.id);
 
     navigate.whence = '/controller/network/' + network.nwid;
-    res.render('member_delete', {title: 'Delete member from ' + network.name,
+    res.render('member_delete', {title: req.t('title.deleteMemberFrom', { name: network.name }),
                                   navigate: navigate, network: network, member: member});
   } catch (err) {
-    res.render('member_delete', {title: 'Delete member from network', navigate: navigate,
-                    error: 'Error resolving detail for member ' + req.params.id
-                              + ' of network ' + req.params.nwid + ': ' + err});
+    res.render('member_delete', {title: req.t('title.deleteMemberFromNetwork'), navigate: navigate,
+                    error: req.t('error.resolveMember', { id: req.params.id, nwid: req.params.nwid, error: err })});
   }
 }
 
-// ipAssignment delete GET
+// ipAssignment delete POST
 exports.delete_ip = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'members'
     }
 
   try {
     const network = await zt.network_detail(req.params.nwid);
-    let member = await zt.member_detail(req.params.nwid, req.params.id);
+    const member = await zt.ipAssignmentDelete(req.params.nwid, req.params.id,
+                                               req.params.index);
     navigate.whence = '/controller/network/' + network.nwid;
-    member.name = await storage.getItem(member.id) | '';
-    if (req.params.index) {
-      member = await zt.ipAssignmentDelete(network.nwid, member.id,
-                                                              req.params.index);
-      res.redirect('/controller/network/' + network.nwid + '/member/' +
-                                                  member.id + '/ipAssignments');
-    }
-    res.render('ipAssignments', {title: 'ipAssignments ' + network.name,
-          navigate: navigate, index: req.params.index, network: network, member: member});
+    res.redirect('/controller/network/' + network.nwid + '/member/' +
+                 member.id + '/ipAssignments');
   } catch (err) {
-    res.render('ipAssignments', {title: 'ipAssignments', navigate: navigate,
-                    error: 'Error resolving detail for member ' + req.params.id
-                              + ' of network ' + req.params.nwid + ': ' + err});
+    try {
+      const network = await zt.network_detail(req.params.nwid);
+      const member = await zt.member_detail(req.params.nwid, req.params.id);
+      member.name = member.name || await getLocalMemberName(member.id);
+      navigate.whence = '/controller/network/' + network.nwid;
+      res.render('ipAssignments', {title: req.t('title.ipAssignments'), navigate: navigate,
+        network: network, member: member,
+        error: req.t('ipAssignments.errorDelete', { id: req.params.id, nwid: req.params.nwid, error: err })});
+    } catch (innerErr) {
+      res.render('error', {title: req.t('title.error'), navigate: navigate,
+        message: req.t('ipAssignments.errorDeleteShort', { error: err.message }), error: {}});
+    }
   }
 }
 
@@ -765,7 +1035,8 @@ exports.assign_ip = async function(req, res) {
   const navigate =
     {
       active: 'networks',
-      whence: ''
+      whence: '',
+      section: 'members'
     }
 
   try {
@@ -774,48 +1045,53 @@ exports.assign_ip = async function(req, res) {
     throw err;
   }
 
-  req.checkBody('ipAddress', 'IP address required').notEmpty();
-  req.checkBody('ipAddress', 'IP address must be a valid IPv4 or IPv6 address').isIP();
-  req.checkBody('ipAddress', 'IP address must fall within a managed route')
-    .custom(value => {
-      let ipAddressInManagedRoute = false;
-      network.routes.forEach(function(item) {
-        let ipv4 = new ipaddr.Address4(value);
-        let target4 = new ipaddr.Address4(item.target);
-        if (ipv4.isValid() && target4.isValid()) {
-          if (ipv4.isInSubnet(target4)) ipAddressInManagedRoute =  true;
+  const ipAddress = String(req.body.ipAddress || '').trim();
+  const errors = [];
+
+  if (!ipAddress) {
+    errors.push({ msg: req.t('validation.ipAddressRequired') });
+  } else if (!isIPv4OrIPv6(ipAddress)) {
+    errors.push({ msg: req.t('validation.ipAddressInvalid') });
+  } else {
+    const inManagedRoute = (network.routes || []).some(item => {
+      try {
+        if (isIPv4(ipAddress) && isIPv4(String(item.target).split('/')[0])) {
+          const ipv4 = new ipaddr.Address4(ipAddress);
+          const target4 = new ipaddr.Address4(item.target);
+          return ipv4.isInSubnet(target4);
         }
-        let ipv6 = new ipaddr.Address6(value);
-        let target6 = new ipaddr.Address6(item.target);
-        if (ipv6.isValid() && target6.isValid()) {
-          if (ipv6.isInSubnet(target6)) ipAddressInManagedRoute =  true;
+        if (isIPv6(ipAddress) && isIPv6(String(item.target).split('/')[0])) {
+          const ipv6 = new ipaddr.Address6(ipAddress);
+          const target6 = new ipaddr.Address6(item.target);
+          return ipv6.isInSubnet(target6);
         }
-      });
-      return ipAddressInManagedRoute;
+      } catch (err) {
+        return false;
+      }
+      return false;
     });
-  req.sanitize('ipAddress').escape();
-  req.sanitize('ipAddress').trim();
+    if (!inManagedRoute) {
+      errors.push({ msg: req.t('validation.ipAddressOutsideRoute') });
+    }
+  }
 
-  const errors = req.validationErrors();
-
-  const ipAssignment = { ipAddress: req.body.ipAddress };
+  const ipAssignment = { ipAddress: ipAddress };
 
   try {
     let member = await zt.member_detail(req.params.nwid, req.params.id);
     navigate.whence = '/controller/network/' + network.nwid;
 
-    if (!errors) {
+    if (errors.length === 0) {
       member = await zt.ipAssignmentAdd(network.nwid, member.id, ipAssignment);
     }
 
-    member.name = await storage.getItem(member.id) | '';
+    member.name = member.name || await getLocalMemberName(member.id);
 
-    res.render('ipAssignments', {title: 'ipAssignments', navigate: navigate,
+    res.render('ipAssignments', {title: req.t('title.ipAssignments'), navigate: navigate,
                   ipAssignment: ipAssignment, network: network, member: member,
-                                                               errors: errors});
+                                                               errors: errors.length > 0 ? errors : null});
   } catch (err) {
-    res.render('ipAssignments', {title: 'ipAssignments', navigate: navigate,
-                    error: 'Error resolving detail for member ' + req.params.id
-                              + ' of network ' + req.params.nwid + ': ' + err});
+    res.render('ipAssignments', {title: req.t('title.ipAssignments'), navigate: navigate,
+                    error: req.t('ipAssignments.errorResolveMember', { id: req.params.id, nwid: req.params.nwid, error: err })});
   }
 }

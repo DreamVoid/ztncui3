@@ -6,15 +6,13 @@
 extends network_layout
 
 block net_content
-  - if (member !== undefined)
-    h4 for member
-      a(href='../' + member.address)  #{member.address}
-  h4 Editing of
-    b  #{title}
-    |  has not been implemented.
-
-  h4
-    | Note that you may be able to edit some properties on the 
-    strong
-      a(href='/controller/network/' + network.nwid + '#members') Members
-    |  page.
+  .md-card.md-empty
+    +icon('info')
+    h2= t('notImplemented.title')
+    if member !== undefined
+      p= t('notImplemented.member', { id: member.address || member.id })
+    p= t('notImplemented.editing', { title: title })
+    p.md-small= t('notImplemented.help')
+    .md-form-actions
+      a.md-button.md-button--outlined(href='/controller/network/' + network.nwid + '#members')= t('notImplemented.members')
+      a.md-button.md-button--outlined(href='/controller/network/' + network.nwid + '/settings')= t('notImplemented.basics')

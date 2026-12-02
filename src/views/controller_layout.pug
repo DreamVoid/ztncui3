@@ -6,13 +6,11 @@
 extends head_layout
 
 block nav_items
-  +nav_item('controller_home', 'Home', '/controller')
-  +nav_item('users', 'Users', '/users')
-  +nav_item('networks', 'Networks', '/controller/networks')
-  +nav_item('add_network', 'Add network', '/controller/network/create')
+  +nav_item('controller_home', 'nav.home', '/controller', 'home')
+  +nav_item('networks', 'nav.networks', '/controller/networks', 'lan')
+  +nav_item('add_network', 'nav.addNetwork', '/controller/network/create', 'add')
+  .md-nav-section= t('common.administration')
+  +nav_item('users', 'nav.users', '/users', 'group')
 
 block body_content
-  .container(style='margin: 50px auto 20px')
-    .row
-      .col-sm-12
-        block content
+  block content

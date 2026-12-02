@@ -6,17 +6,64 @@
 extends controller_layout
 
 block content
-  h1!= title
+  .md-page
+    .md-page-header
+      div
+        h1= t('home.title')
+        p.md-muted= t('home.subtitle')
+      .md-page-header__actions
+        a.md-button.md-button--filled(href='/controller/networks')
+          +icon('lan')
+          span= t('home.viewNetworks')
 
-  h2
-    a(href='https://zerotier.com' target='_blank') ZeroTier 
-    | network controller UI by 
-    a(href='https://key-networks.com' target='_blank') Key Networks
+    if error
+      .md-card.md-card--error
+        h2= t('home.serviceError')
+        p= error
+        p= t('home.serviceErrorHelp')
+    else
+      .md-grid
+        .md-card
+          .md-card__header
+            h2.md-card__title= t('home.address')
+          p.md-mono= zt_status.address
+          button.md-button.md-button--text.md-button--small(type='button' data-copy=zt_status.address)
+            +icon('copy')
+            span= t('common.copy')
 
-  if error
-     b #{error}
-  else
-    h4 This network controller has a ZeroTier address of <b>#{zt_status.address}</b>
-    h4 ZeroTier version <b>#{zt_status.version}</b>
-    h4
-      a(href='/controller/networks') List all networks on this network controller
+        .md-card
+          .md-card__header
+            h2.md-card__title= t('home.zerotier')
+          p= t('home.version', { version: zt_status.version })
+          p
+            span.md-chip(class=(zt_status.online ? 'md-chip--success' : 'md-chip--error'))
+              = zt_status.online ? t('home.online') : t('home.offline')
+
+        .md-card
+          .md-card__header
+            h2.md-card__title= t('home.controllerApi')
+          if controller_status && !controller_status.error
+            p= t('home.apiVersion', { version: controller_status.apiVersion })
+            p
+              span.md-chip(class=(controller_status.databaseReady ? 'md-chip--success' : 'md-chip--warning'))
+                = controller_status.databaseReady ? t('home.databaseReady') : t('home.databaseUnavailable')
+          else
+            p.md-muted= t('home.apiUnavailable')
+            if controller_status && controller_status.error
+              p.md-small= controller_status.error
+            p.md-small= t('home.nonFreeHelp')
+
+        .md-card
+          .md-card__header
+            h2.md-card__title= t('home.networks')
+          p= (network_count === null) ? t('home.unknown') : network_count
+          a.md-button.md-button--text.md-button--small(href='/controller/networks')
+            span= t('home.openNetworkList')
+            +icon('open-in-new')
+
+      .md-card.md-card--outlined
+        h2= t('home.about')
+        p
+          = t('home.aboutBefore') + ' '
+          a(href='https://zerotier.com' target='_blank' rel='noopener') ZeroTier
+          = ' ' + t('home.aboutAfter')

@@ -6,47 +6,51 @@
 extends network_layout
 
 block net_content
-  .row
-    .col-sm-12
-      table.table.table-responsive.table-striped.table-hover
-        tr
-          th
-          th IP range start
-          th IP range end
-          each ipAssignmentPool in network.ipAssignmentPools
+  .md-card.md-card--outlined
+    .md-card__header
+      h2.md-card__title= t('pools.title')
+    if network.ipAssignmentPools && network.ipAssignmentPools.length
+      .md-table-wrap
+        table.md-table
+          thead
             tr
-              td(width='3%')
-                a(href='/controller/network/' + network.nwid + '/ipAssignmentPools/' + ipAssignmentPool.ipRangeStart + '/' + ipAssignmentPool.ipRangeEnd + '/delete')
-                  i.glyphicon.glyphicon-trash
-              td= ipAssignmentPool.ipRangeStart
-              td= ipAssignmentPool.ipRangeEnd
+              th= t('pools.start')
+              th= t('pools.end')
+              th
+          tbody
+            each ipAssignmentPool in network.ipAssignmentPools
+              tr
+                td
+                  code.md-mono= ipAssignmentPool.ipRangeStart
+                td
+                  code.md-mono= ipAssignmentPool.ipRangeEnd
+                td.md-table__actions
+                  form(method='POST' action='/controller/network/' + network.nwid + '/ipAssignmentPools/' + ipAssignmentPool.ipRangeStart + '/' + ipAssignmentPool.ipRangeEnd + '/delete' data-confirm=t('pools.deleteConfirm', { start: ipAssignmentPool.ipRangeStart, end: ipAssignmentPool.ipRangeEnd }))
+                    button.md-icon-button(type='submit' aria-label=t('pools.deleteAria') title=t('pools.deleteAria'))
+                      +icon('delete')
+    else
+      .md-empty
+        +icon('add')
+        p= t('pools.none')
 
-  .row
-    .col-sm-12
-      h3 Add new IP Assignment Pool:
-
-  form(method='POST' action='/controller/network/' + network.nwid + '/ipAssignmentPools')
-    .form-group.row
-      .col-sm-2
-        label(for='ipRangeStart') IP range start:
-      .col-sm-12
-        input#ipRangeStart.form-control(type='text' name='ipRangeStart' placeholder='IP range start' value=(undefined===ipAssignmentPool? '' : ipAssignmentPool.ipRangeStart))
-
-    .form-group.row
-      .col-sm-2
-        label(for='ipRangeEnd') IP range end:
-      .col-sm-12
-        input#ipRangeEnd.form-control(type='text' name='ipRangeEnd' placeholder='IP range end' value=(undefined===ipAssignmentPool? '' : ipAssignmentPool.ipRangeEnd))
-
-    .form-group.row
-      .col-sm-12
-        button.btn.btn-primary(type='submit') Submit
-        = ' '
-        a.btn.btn-default(href='/controller/network/' + network.nwid name='cancel' role='button') Cancel
-
-  if errors
-    .row
-      .col-sm-12
-        ul
-          for err in errors
-            li!= err.msg
+  .md-card.md-card--outlined
+    h2= t('pools.add')
+    form.md-form(method='POST' action='/controller/network/' + network.nwid + '/ipAssignmentPools')
+      .md-form-grid
+        .md-field
+          label.md-field__label(for='ipRangeStart')= t('pools.start')
+          input#ipRangeStart.md-input(type='text' name='ipRangeStart' placeholder=t('pools.startPlaceholder') required value=(undefined===ipAssignmentPool ? '' : ipAssignmentPool.ipRangeStart))
+        .md-field
+          label.md-field__label(for='ipRangeEnd')= t('pools.end')
+          input#ipRangeEnd.md-input(type='text' name='ipRangeEnd' placeholder=t('pools.endPlaceholder') required value=(undefined===ipAssignmentPool ? '' : ipAssignmentPool.ipRangeEnd))
+      if errors
+        .md-alert.md-alert--error
+          +icon('warning')
+          ul.md-error-list
+            each err in errors
+              li= err.msg
+      .md-form-actions
+        button.md-button.md-button--filled(type='submit')
+          +icon('add')
+          span= t('pools.addButton')
+        a.md-button.md-button--text(href='/controller/network/' + network.nwid)= t('common.cancel')

@@ -7,51 +7,34 @@ extends network_layout
 
 block net_content
   - const dns = network.dns || {};
-  if (!dns.domain && !(dns.servers && dns.servers.length > 0))
-    .row
-      .col-sm-12
-        b No DNS configuration on this network.
-  else
-    .row
-      .col-sm-2
-        b Domain:
-      .col-sm-10
-        p= dns.domain
-    .row
-      .col-sm-2
-        b Servers:
-      .col-sm-10
-        .row
-          each server in dns.servers
-            .col-sm-12= server
+  .md-card.md-card--outlined
+    .md-card__header
+      h2.md-card__title= t('dns.title')
+    if (!dns.domain && !(dns.servers && dns.servers.length > 0))
+      .md-empty
+        +icon('dns')
+        p= t('dns.none')
+    else
+      p.md-muted= t('dns.domain', { domain: dns.domain || t('common.notAvailable') })
+      p.md-muted= t('dns.servers', { servers: dns.servers ? dns.servers.join(', ') : t('common.notAvailable') })
 
-  .row
-    .col-sm-12
-      h3 Change DNS configuration:
-
-  form(method='POST' action='')
-    .form-group.row
-      .col-sm-12
-        label(for='domain') Domain:
-      .col-sm-12
-        input#domain.form-control(type='text' name='domain' value=dns.domain)
-
-    .form-group.row
-      .col-sm-12
-        label(for='servers') Servers:
-      .col-sm-12
-        textarea#servers.form-control(type='text' name='servers' placeholder='(one IP address per line)')
+  .md-card.md-card--outlined
+    h2= t('dns.update')
+    form.md-form(method='POST' action='')
+      .md-field
+        label.md-field__label(for='domain')= t('dns.domainLabel')
+        input#domain.md-input(type='text' name='domain' value=dns.domain placeholder=t('dns.domainPlaceholder'))
+      .md-field
+        label.md-field__label(for='servers')= t('dns.serversLabel')
+        textarea#servers.md-input(name='servers' placeholder=t('dns.serversPlaceholder'))
           = !dns.servers ? '' : dns.servers.join('\n')
-
-    .form-group.row
-      .col-sm-12
-        button.btn.btn-primary(type='submit') Submit
-        = ' '
-        a.btn.btn-default(href=('/controller/network/' + network.nwid) name='cancel' role='button') Cancel
-
-  if errors
-    .row
-      .col-sm-12
-        ul
-          for err in errors
-            li!= err.msg
+        span.md-help= t('dns.help')
+      if errors
+        .md-alert.md-alert--error
+          +icon('warning')
+          ul.md-error-list
+            each err in errors
+              li= err.msg
+      .md-form-actions
+        button.md-button.md-button--filled(type='submit')= t('dns.save')
+        a.md-button.md-button--text(href='/controller/network/' + network.nwid)= t('common.cancel')

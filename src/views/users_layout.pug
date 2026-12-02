@@ -3,20 +3,23 @@
   Copyright (C) 2017-2021  Key Networks (https://key-networks.com)
   Licensed under GPLv3 - see LICENSE for details.
 
-extends head_layout
+extends controller_layout
 
-block nav_items
-  +nav_item('controller_home', 'Home', '/controller')
-  +nav_item('users', 'Users', '/users')
-  +nav_item('networks', 'Networks', '/controller/networks')
-  +nav_item('create_user', 'Create user', '/users/create')
-
-block body_content
-  .container(style='margin-top:50px')
-    .row
-      .col-sm-12
-        if error
-           b #{error}
-        else
+block content
+  if error
+    .md-card.md-card--error
+      h1= title
+      p= error
+      a.md-button.md-button--outlined(href='/users')= t('users.backToUsers')
+  else
+    .md-page
+      .md-page-header
+        div
           h1= title
-          block users_content
+          if message
+            p.md-muted= message
+        .md-page-header__actions
+          a.md-button.md-button--filled(href='/users/create')
+            +icon('add')
+            span= t('users.create')
+      block users_content
